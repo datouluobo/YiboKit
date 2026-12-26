@@ -6,8 +6,9 @@ YiboVibe 当前是桌面优先的本地生产力工具：
 
 - `core/`：Rust 共享能力层
 - `desktop/`：Tauri + React 桌面端
-- `server/`：登录、认证、设备管理、配置保存与同步
-- `YiboVibe-Mobile/`：移动端骨架，当前不应视为完整实现
+- `server/`：登录、认证、设备管理、配置保存与同步（部署在 NAS）
+
+终端（Vibe Console / 会话）、Codex 连接（工作台、agent_bridge、`core/src/agent_host/`）、远程会话信令与移动端（`mobile/`）已于 2026-12-26 移除，见 `docs/2026-12-24-精简改造方案.md`。不要再按远程开发产品理解本仓库。
 
 ## 当前产品边界
 
@@ -51,12 +52,9 @@ YiboVibe 当前是桌面优先的本地生产力工具：
 6. **版本管理：各端独立版本号，互不绑定。** 每次修改某一端后，该端版本号按 `R+1` 递增，写入该端对应的版本文件：
    - **桌面端** → `desktop/package.json` 的 `"version"` 字段
    - **服务端** → `server/cmd/yibovibe/main.go` 的 `const serverVersion` 常量
-   - **移动端** → `mobile/android/lib/app_version.dart` 的 `mobileAppVersion` 常量 + `pubspec.yaml` 的 `version` 字段
 
    未修改的端不做任何版本变更，允许各端版本号存在差异（例如桌面端 0.10.1 时服务端仍为 0.9.9）。
-
-   对移动端而言，完成版本号递增后，默认还要执行一次标准静默重装流程，把最新包重新安装到模拟器；除非用户明确说这次不要重装。
-7. 每次结论中，需分别给出本次涉及端的版本号：`服务端`、`桌面端`、`移动端`；未修改的端注明版本号保持不变。
+7. 每次结论中，需分别给出本次涉及端的版本号：`服务端`、`桌面端`；未修改的端注明版本号保持不变。
 
 ## 删除规则
 
@@ -70,5 +68,4 @@ YiboVibe 当前是桌面优先的本地生产力工具：
 - `cargo check -p yibovibe-core`
 - `cargo check -p tauri-app`
 - `cd desktop && npm run build`
-- 移动端改动后：`cd mobile/android && flutter test test/ai_workbench_model_test.dart`
-- 移动端版本号更新后：`restart-mobile-silent.bat emulator-5554`
+- 服务端改动后：`cd server && go build ./... && go vet ./...`
