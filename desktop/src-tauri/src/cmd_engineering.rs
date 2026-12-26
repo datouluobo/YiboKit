@@ -168,32 +168,31 @@ async fn connect_with_password(
                 .unwrap_or("user")
                 .to_string();
 
-            let vk_pwd = password.clone();
-            let vk_salt = resp_kdf_salt;
-            let vault_key = tokio::task::spawn_blocking(move || {
-                yibovibe_core::sync::crypto::derive_vault_key(&vk_pwd, &vk_salt)
+            // E2EE master key for clipboard sync (same derivation as the other devices).
+            let mk_pwd = password.clone();
+            let mk_salt = resp_kdf_salt;
+            let master_key = tokio::task::spawn_blocking(move || {
+                yibovibe_core::crypto::MasterKey::derive(&mk_pwd, &mk_salt)
             })
             .await
-            .map_err(|e| e.to_string())??;
+            .map_err(|e| e.to_string())?
+            .map_err(|e| format!("MasterKey derivation failed: {e}"))?;
 
-            let ws = WsClient::connect(&server_url, &access_token)
+            let (ws_client, ws_rx) = WsClient::connect(&server_url, &access_token)
                 .await
                 .map_err(|e| format!("WebSocket connect failed: {e}"))?;
-            let (clipboard_tx, clipboard_rx) = tokio::sync::mpsc::channel(8);
-
-            crate::spawn_ws_broker(ws.1, clipboard_tx, app.clone());
 
             *state.is_connected.lock().await = true;
-            *state.ws_tx.lock().await = Some(ws.0.tx.clone());
+            *state.ws_tx.lock().await = Some(ws_client.tx.clone());
             *state.runtime_server_url.lock().await = Some(server_url);
             *state.runtime_username.lock().await = Some(username);
             *state.runtime_device_name.lock().await = Some(device_label);
             *state.runtime_remote_device_id.lock().await = Some(resp_device_id);
             *state.runtime_access_token.lock().await = Some(access_token);
             *state.runtime_role.lock().await = Some(resp_user_role.clone());
+            *state.runtime_master_key.lock().await = Some(std::sync::Arc::new(master_key));
 
-            // Start clipboard sync
-            // clipboard_monitor::start — will be refactored in a later step
+            crate::attach_clipboard_sync(&app, ws_client.tx.clone(), ws_rx).await;
 
             log::info!("Connection succeeded, role: {}", resp_user_role);
             return Ok(ConnectResult {
@@ -228,6 +227,7 @@ async fn connect_with_password(
 
 #[tauri::command]
 pub async fn logout_engine(state: tauri::State<'_, AppState>) -> Result<bool, String> {
+    crate::detach_clipboard_sync(&state).await;
     *state.is_connected.lock().await = false;
     *state.ws_tx.lock().await = None;
     *state.runtime_server_url.lock().await = None;

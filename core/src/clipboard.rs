@@ -18,6 +18,96 @@ lazy_static! {
 }
 
 static RECEIVE_ONLY_MODE: AtomicBool = AtomicBool::new(false);
+static MONITOR_STARTED: AtomicBool = AtomicBool::new(false);
+
+/// Everything outbound/inbound sync needs once the device is logged in to the
+/// NAS. Local history recording works without it; it is swapped in on login /
+/// WebSocket reconnect and cleared on logout or when the channel drops.
+#[derive(Clone)]
+pub struct SyncContext {
+    pub server_url: String,
+    pub token: String,
+    pub master_key: Arc<MasterKey>,
+    pub ws_tx: mpsc::Sender<WsMessage>,
+    pub device_label: String,
+}
+
+lazy_static! {
+    static ref SYNC_CONTEXT: std::sync::RwLock<Option<SyncContext>> =
+        std::sync::RwLock::new(None);
+    static ref CLIPBOARD_READ_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::new(());
+}
+
+pub fn set_sync_context(ctx: Option<SyncContext>) {
+    let active = ctx.is_some();
+    if let Ok(mut slot) = SYNC_CONTEXT.write() {
+        *slot = ctx;
+    }
+    info!(
+        "[FlowSync] Sync context {}",
+        if active { "attached" } else { "cleared" }
+    );
+}
+
+pub fn sync_context() -> Option<SyncContext> {
+    SYNC_CONTEXT.read().ok().and_then(|slot| slot.clone())
+}
+
+/// Lower-case executable name of the app that owns the clipboard right now
+/// (falls back to the foreground window when the owner window is unknown).
+#[cfg(target_os = "windows")]
+pub fn clipboard_source_process() -> Option<String> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::DataExchange::GetClipboardOwner;
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    use windows::core::PWSTR;
+
+    unsafe {
+        let mut hwnd = GetClipboardOwner();
+        if hwnd.0 == 0 {
+            hwnd = GetForegroundWindow();
+        }
+        if hwnd.0 == 0 {
+            return None;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 {
+            return None;
+        }
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let res = QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        );
+        let _ = CloseHandle(handle);
+        res.ok()?;
+        let full = String::from_utf16_lossy(&buf[..len as usize]);
+        std::path::Path::new(&full)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_lowercase())
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn clipboard_source_process() -> Option<String> {
+    None
+}
+
+/// FlowRules gate for a clipboard capture: is FlowSync enabled for `process`?
+/// Unknown source apps fall back to the default rule.
+pub fn is_capture_allowed(process: Option<&str>) -> bool {
+    crate::rules::is_feature_enabled(process.unwrap_or(""), crate::rules::Feature::FlowSync)
+}
 
 pub fn set_receive_only_mode(enabled: bool) {
     RECEIVE_ONLY_MODE.store(enabled, Ordering::Relaxed);
@@ -38,13 +128,8 @@ fn current_unix_ms() -> i64 {
 struct Win32State {
     last_text: Arc<Mutex<String>>,
     last_image_hash: Arc<Mutex<u64>>,
-    master_key: Arc<MasterKey>,
-    ws_tx: mpsc::Sender<WsMessage>,
     ui_tx: Option<mpsc::Sender<ClipboardEvent>>,
     http_client: reqwest::Client,
-    server_url: String,
-    token: String,
-    device_label: String,
     runtime: tokio::runtime::Handle,
 }
 
@@ -54,41 +139,27 @@ pub struct ClipboardEvent {
     pub preview: String,
 }
 
-/// Holds the last grabbed clipboard string to prevent infinite duplicate sync loops
+/// Holds the last grabbed clipboard string to prevent infinite duplicate sync loops.
+/// Local capture runs for the whole process lifetime; sync parameters come from
+/// the global [`SyncContext`] at the moment a clip is captured or received.
 pub struct ClipboardMonitor {
-    server_url: String,
-    token: String,
     http_client: reqwest::Client,
     last_text: Arc<Mutex<String>>,
     last_image_hash: Arc<Mutex<u64>>,
-    master_key: Arc<MasterKey>,
-    ws_tx: mpsc::Sender<WsMessage>,
     ui_tx: Option<mpsc::Sender<ClipboardEvent>>,
-    device_label: String,
 }
 
 impl ClipboardMonitor {
-    pub fn new(
-        server_url: String,
-        token: String,
-        master_key: Arc<MasterKey>,
-        ws_tx: mpsc::Sender<WsMessage>,
-        ui_tx: Option<mpsc::Sender<ClipboardEvent>>,
-        device_label: String,
-    ) -> Self {
+    pub fn new(ui_tx: Option<mpsc::Sender<ClipboardEvent>>) -> Self {
         Self {
-            server_url,
-            token,
             http_client: reqwest::Client::builder()
+                .danger_accept_invalid_certs(crate::config::allow_insecure_tls())
                 .timeout(std::time::Duration::from_secs(30))
                 .build()
                 .unwrap_or_else(|_| reqwest::Client::new()),
             last_text: Arc::clone(&LAST_TEXT),
             last_image_hash: Arc::clone(&LAST_IMAGE_HASH),
-            master_key,
-            ws_tx,
             ui_tx,
-            device_label,
         }
     }
 
@@ -177,6 +248,10 @@ impl ClipboardMonitor {
     /// On Windows, it uses a message-based listener (WM_CLIPBOARDUPDATE).
     /// On other platforms, it falls back to polling.
     pub fn start_monitoring(&self) {
+        if MONITOR_STARTED.swap(true, Ordering::SeqCst) {
+            info!("Clipboard monitor already running; start request ignored.");
+            return;
+        }
         #[cfg(target_os = "windows")]
         {
             self.start_win32_listener();
@@ -198,13 +273,8 @@ impl ClipboardMonitor {
 
         let last_text_ref = Arc::clone(&self.last_text);
         let last_image_hash_ref = Arc::clone(&self.last_image_hash);
-        let mk = Arc::clone(&self.master_key);
-        let tx = self.ws_tx.clone();
         let ui_tx = self.ui_tx.clone();
         let client = self.http_client.clone();
-        let srv_url = self.server_url.clone();
-        let tok = self.token.clone();
-        let device_label = self.device_label.clone();
         let runtime_handle = tokio::runtime::Handle::current();
 
         std::thread::spawn(move || {
@@ -251,13 +321,8 @@ impl ClipboardMonitor {
                 let state = Box::new(Win32State {
                     last_text: last_text_ref,
                     last_image_hash: last_image_hash_ref,
-                    master_key: mk,
-                    ws_tx: tx,
                     ui_tx,
                     http_client: client,
-                    server_url: srv_url,
-                    token: tok,
-                    device_label,
                     runtime: runtime_handle,
                 });
 
@@ -297,16 +362,15 @@ impl ClipboardMonitor {
             };
             if ptr != 0 {
                 let state = unsafe { &*(ptr as *const Win32State) };
+                // Resolve the source app now: the clipboard owner is only
+                // reliable at notification time, not after the debounce.
+                let source_process = clipboard_source_process();
                 state.runtime.spawn(Self::on_clipboard_change(
                     state.last_text.clone(),
                     state.last_image_hash.clone(),
-                    state.master_key.clone(),
-                    state.ws_tx.clone(),
                     state.ui_tx.clone(),
                     state.http_client.clone(),
-                    state.server_url.clone(),
-                    state.token.clone(),
-                    state.device_label.clone(),
+                    source_process,
                 ));
             }
             return LRESULT(0);
@@ -317,17 +381,25 @@ impl ClipboardMonitor {
     async fn on_clipboard_change(
         last_text_ref: Arc<Mutex<String>>,
         last_image_hash_ref: Arc<Mutex<u64>>,
-        mk: Arc<MasterKey>,
-        tx: mpsc::Sender<WsMessage>,
         ui_tx: Option<mpsc::Sender<ClipboardEvent>>,
         client: reqwest::Client,
-        srv_url: String,
-        tok: String,
-        device_label: String,
+        source_process: Option<String>,
     ) {
         if is_receive_only_mode() {
             return;
         }
+        if !is_capture_allowed(source_process.as_deref()) {
+            info!(
+                "Clipboard change from {:?} skipped: FlowSync disabled for this app by FlowRules.",
+                source_process.as_deref().unwrap_or("<unknown>")
+            );
+            return;
+        }
+        let sync_ctx = sync_context();
+
+        // One clipboard read at a time: overlapping notifications must not open
+        // the Win32 clipboard concurrently from several worker threads.
+        let _read_guard = CLIPBOARD_READ_LOCK.lock().await;
 
         // Debounce to allow OS or source app to finish I/O
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -363,8 +435,18 @@ impl ClipboardMonitor {
                         })
                         .await;
                 }
-                if config.is_sync_enabled && config.auto_sync_text {
-                    Self::secure_dispatch(&text, &mk, &tx, &ui_tx, &device_label).await;
+                if config.is_sync_enabled
+                    && config.auto_sync_text
+                    && let Some(ctx) = sync_ctx.as_ref()
+                {
+                    Self::secure_dispatch(
+                        &text,
+                        &ctx.master_key,
+                        &ctx.ws_tx,
+                        &ui_tx,
+                        &ctx.device_label,
+                    )
+                    .await;
                 }
             }
         } else {
@@ -414,8 +496,13 @@ impl ClipboardMonitor {
                                             .flatten()
                                     })
                                 };
-                                if let Some(record) = record {
-                                    Self::send_flow_entry_offer(&record, &tx, &device_label).await;
+                                if let (Some(record), Some(ctx)) = (record, sync_ctx.as_ref()) {
+                                    Self::send_flow_entry_offer(
+                                        &record,
+                                        &ctx.ws_tx,
+                                        &ctx.device_label,
+                                    )
+                                    .await;
                                 }
                             }
                         }
@@ -464,17 +551,20 @@ impl ClipboardMonitor {
                     }
                     // Background sync upload happens after UI notification
                     let config = crate::config::GLOBAL_CONFIG.read().unwrap().clone();
-                    if config.is_sync_enabled && config.auto_sync_image {
+                    if config.is_sync_enabled
+                        && config.auto_sync_image
+                        && let Some(ctx) = sync_ctx.as_ref()
+                    {
                         Self::secure_dispatch_image(
                             image,
                             &content_id,
-                            &mk,
-                            &tx,
+                            &ctx.master_key,
+                            &ctx.ws_tx,
                             &ui_tx,
                             &client,
-                            &srv_url,
-                            &tok,
-                            &device_label,
+                            &ctx.server_url,
+                            &ctx.token,
+                            &ctx.device_label,
                         )
                         .await;
                     }
@@ -554,13 +644,8 @@ impl ClipboardMonitor {
     pub fn start_polling(&self) {
         let last_text_ref = Arc::clone(&self.last_text);
         let last_image_hash_ref = Arc::clone(&self.last_image_hash);
-        let mk = Arc::clone(&self.master_key);
-        let tx = self.ws_tx.clone();
         let ui_tx = self.ui_tx.clone();
         let client = self.http_client.clone();
-        let srv_url = self.server_url.clone();
-        let tok = self.token.clone();
-        let device_label = self.device_label.clone();
 
         tokio::spawn(async move {
             info!("Clipboard monitoring daemon started (polling fallback mode).");
@@ -569,13 +654,9 @@ impl ClipboardMonitor {
                 Self::on_clipboard_change(
                     last_text_ref.clone(),
                     last_image_hash_ref.clone(),
-                    mk.clone(),
-                    tx.clone(),
                     ui_tx.clone(),
                     client.clone(),
-                    srv_url.clone(),
-                    tok.clone(),
-                    device_label.clone(),
+                    clipboard_source_process(),
                 )
                 .await;
             }
@@ -817,20 +898,25 @@ impl ClipboardMonitor {
         }
     }
 
+    /// Handles inbound NAS WebSocket messages for one connection; ends when the
+    /// channel closes (the broker drops its sender when the socket ends).
     pub fn start_receiving(&self, mut rx: mpsc::Receiver<WsMessage>) {
         let last_text_ref = Arc::clone(&self.last_text);
         let last_image_hash_ref = Arc::clone(&self.last_image_hash);
-        let mk = Arc::clone(&self.master_key);
         let ui_tx = self.ui_tx.clone();
         let client = self.http_client.clone();
-        let srv_url = self.server_url.clone();
-        let tok = self.token.clone();
-        let ws_tx = self.ws_tx.clone();
-        let device_label = self.device_label.clone();
 
         tokio::spawn(async move {
             info!("Clipboard receiving daemon started.");
             while let Some(msg) = rx.recv().await {
+                let Some(ctx) = sync_context() else {
+                    continue;
+                };
+                let mk = Arc::clone(&ctx.master_key);
+                let srv_url = ctx.server_url.clone();
+                let tok = ctx.token.clone();
+                let ws_tx = ctx.ws_tx.clone();
+                let device_label = ctx.device_label.clone();
                 if msg.r#type == "clipboard_update" {
                     let (is_sync_enabled, _, _, _) = crate::config::get_settings();
                     if !is_sync_enabled {

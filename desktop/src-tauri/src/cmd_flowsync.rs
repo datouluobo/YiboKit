@@ -3,7 +3,8 @@
 use crate::AppState;
 use crate::{
     current_unix_ms, ensure_history_runtime_ready, require_runtime_server_auth,
-    resolve_runtime_device_name, sanitize_stage_name, unique_path, ClusterDevice,
+    resolve_runtime_device_name, sanitize_stage_name, stage_expire_at_ms, unique_path,
+    ClusterDevice,
 };
 use log::info;
 use yibovibe_core::api::ApiClient;
@@ -332,15 +333,69 @@ pub async fn resolve_sync_conflict(
     server_url: String,
     username: String,
 ) -> Result<bool, String> {
+    if action != "pull_remote" && action != "push_local" {
+        return Err(format!("Unknown sync conflict action: {action}"));
+    }
     // Password comes from Credential Manager, never from the frontend.
-    let _password = crate::cmd_credentials::resolve_password(&server_url, &username, None)?;
+    let password = crate::cmd_credentials::resolve_password(&server_url, &username, None)?;
     info!("Resolving sync conflict with action: {}", action);
+
+    // Log in again: the vault key is derived from the password + server KDF salt,
+    // and the ApiClient keeps the token for the vault file endpoints.
     let config_fingerprint = {
         let cfg = yibovibe_core::config::GLOBAL_CONFIG.read().unwrap();
         cfg.device_fingerprint.clone()
     };
-    // ... simplified conflict resolution logic
-    Err("Conflict resolution requires full vault key derivation — see lib.rs for the complete implementation".to_string())
+    let runtime_fingerprint = crate::resolve_runtime_device_fingerprint(&config_fingerprint);
+    let runtime_device_name = resolve_runtime_device_name(&state).await;
+
+    let mut client = ApiClient::new(server_url.clone());
+    let login_result = client
+        .login(yibovibe_core::api::LoginRequest {
+            username: username.clone(),
+            password: password.clone(),
+            device_name: runtime_device_name,
+            device_type: "windows".to_string(),
+            device_fingerprint: runtime_fingerprint,
+        })
+        .await?;
+    if login_result.code != 200 || login_result.data.is_none() {
+        return Err(format!(
+            "Login failed during sync resolve: {}",
+            login_result.msg
+        ));
+    }
+    let resp_kdf_salt = login_result
+        .data
+        .as_ref()
+        .and_then(|d| d.get("kdf_salt"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+
+    let vault_key = tokio::task::spawn_blocking(move || {
+        yibovibe_core::sync::crypto::derive_vault_key(&password, &resp_kdf_salt)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    let sandbox_root = yibovibe_core::backup::get_data_dir();
+
+    if action == "pull_remote" {
+        yibovibe_core::sync::transport::pull_and_replay_vault(&client, &vault_key, &sandbox_root)
+            .await?;
+        yibovibe_core::config::AppConfig::reload();
+        yibovibe_core::rules::reload();
+        yibovibe_core::dictionary::reload();
+    } else {
+        let packager = yibovibe_core::sync::packager::VaultPackager::new(vault_key, sandbox_root);
+        let new_ts = yibovibe_core::sync::transport::push_full_vault(&client, &packager).await?;
+        let mut cfg = yibovibe_core::config::GLOBAL_CONFIG.write().unwrap();
+        cfg.sync_meta.global_updated_at = new_ts;
+        cfg.save();
+    }
+
+    Ok(true)
 }
 
 // Create flowsync entry from file path
@@ -402,10 +457,12 @@ pub fn get_flowsync_entry_transfer_state(
 }
 
 #[tauri::command]
-pub fn get_flowsync_staging_preferences(
+pub async fn get_flowsync_staging_preferences(
     state: tauri::State<'_, AppState>,
 ) -> Result<yibovibe_core::api::FlowSyncStagingPreference, String> {
-    Err("Requires async server call — use set_flowsync_staging_preferences".to_string())
+    let (server_url, access_token) = require_runtime_server_auth(&state).await?;
+    let client = ApiClient::new(server_url);
+    client.get_flowsync_staging_preferences(&access_token).await
 }
 
 #[tauri::command]
@@ -451,8 +508,392 @@ pub async fn download_flowsync_entry(
         return Ok(serde_json::json!({ "transfer_id": null, "status": "completed" }));
     }
 
-    Err(
-        "Download requires full NAS staging chain — see lib.rs for the complete implementation"
-            .to_string(),
+    // Prefer a NAS-staged copy when one exists; otherwise ask the source device.
+    if let Ok((server_url, access_token)) = require_runtime_server_auth(&state).await {
+        let client = ApiClient::new(server_url);
+        if let Some(stage) = client
+            .lookup_flowsync_staged_object(
+                &access_token,
+                &record.entry.entry_type,
+                &record.entry.hash,
+            )
+            .await?
+        {
+            return download_from_nas_stage(&state, &client, &access_token, entry_id, &record, stage)
+                .await;
+        }
+    }
+
+    let source_device_id = transfer_state
+        .source_device_id
+        .as_deref()
+        .ok_or("This FlowSync entry does not know which device owns the content")?
+        .parse::<u32>()
+        .map_err(|_| "Invalid source device id for FlowSync entry".to_string())?;
+    if source_device_id == 0 {
+        return Err("FlowSync entry source device id is invalid".to_string());
+    }
+
+    let transfer_id = uuid::Uuid::new_v4().to_string();
+    let device_label = resolve_runtime_device_name(&state).await;
+    with_flow_store(|flow_store| {
+        flow_store.upsert_transfer_session(
+            entry_id,
+            &transfer_id,
+            "inbound",
+            "accepted",
+            transfer_state.source_device_name.as_deref(),
+            Some(&device_label),
+            record.entry.size,
+            0,
+            current_unix_ms(),
+        )
+    })?;
+
+    let tx = state
+        .ws_tx
+        .lock()
+        .await
+        .clone()
+        .ok_or("FlowSync websocket is not connected")?;
+    tx.send(yibovibe_core::ws::WsMessage {
+        sender_uid: 0,
+        sender_device_id: 0,
+        target_devices: vec![source_device_id],
+        r#type: "flow_entry_accept".to_string(),
+        payload: serde_json::json!({
+            "transfer_id": transfer_id,
+            "kind": record.entry.entry_type,
+            "root_hash": record.entry.hash,
+            "title": record.title,
+            "requester_device_name": device_label,
+        }),
+    })
+    .await
+    .map_err(|e| format!("Failed to request FlowSync download: {}", e))?;
+
+    Ok(serde_json::json!({ "transfer_id": transfer_id, "status": "accepted" }))
+}
+
+/// Chunk size for NAS staging uploads (server appends raw chunk bodies).
+const FLOWSYNC_STAGE_CHUNK_BYTES: usize = 4 * 1024 * 1024;
+
+fn with_flow_store<T>(
+    f: impl FnOnce(&yibovibe_core::flow_store::FlowStoreManager) -> Result<T, String>,
+) -> Result<T, String> {
+    let flow_store_lock = yibovibe_core::flow_store::FLOW_STORE_MANAGER
+        .read()
+        .unwrap();
+    let flow_store = flow_store_lock
+        .as_ref()
+        .ok_or("FlowSync store not initialized")?;
+    f(flow_store)
+}
+
+/// Loads a file/folder entry that has local content (push / NAS staging source).
+fn load_local_transferable_entry(
+    entry_id: i64,
+    action: &str,
+) -> Result<yibovibe_core::flow_store::FlowHistoryEntryRecord, String> {
+    ensure_history_runtime_ready()?;
+    let record = with_flow_store(|flow_store| flow_store.get_history_record_compat(entry_id))?
+        .ok_or(format!("FlowSync entry {} not found", entry_id))?;
+    if !matches!(record.entry.entry_type.as_str(), "file" | "bundle") {
+        return Err(format!("Only file or folder entries support {action}"));
+    }
+    if record.local_storage_path.is_none() {
+        return Err(format!("This FlowSync entry has no local content for {action}"));
+    }
+    Ok(record)
+}
+
+async fn download_from_nas_stage(
+    state: &tauri::State<'_, AppState>,
+    client: &ApiClient,
+    access_token: &str,
+    entry_id: i64,
+    record: &yibovibe_core::flow_store::FlowHistoryEntryRecord,
+    stage: yibovibe_core::api::FlowSyncStagedObjectInfo,
+) -> Result<serde_json::Value, String> {
+    let transfer_id = uuid::Uuid::new_v4().to_string();
+    let device_label = resolve_runtime_device_name(state).await;
+    with_flow_store(|flow_store| {
+        flow_store.upsert_transfer_session(
+            entry_id,
+            &transfer_id,
+            "inbound",
+            "transferring",
+            Some("NAS 暂存"),
+            Some(&device_label),
+            record.entry.size,
+            0,
+            current_unix_ms(),
+        )
+    })?;
+
+    let bytes = client
+        .download_flowsync_staged_object(access_token, &stage.id)
+        .await?;
+    let download_root = with_flow_store(|flow_store| Ok(flow_store.root_dir().join("downloads")))?;
+    std::fs::create_dir_all(&download_root)
+        .map_err(|e| format!("Failed to create FlowSync downloads dir: {}", e))?;
+    let title = if stage.title.trim().is_empty() {
+        record
+            .title
+            .clone()
+            .unwrap_or_else(|| "flowsync-object".to_string())
+    } else {
+        stage.title.clone()
+    };
+
+    let (final_path, manifest_json) = if record.entry.entry_type == "bundle" {
+        let archive_path = unique_path(
+            &download_root,
+            &format!("{}.zip", sanitize_stage_name(&title)),
+        );
+        std::fs::write(&archive_path, &bytes)
+            .map_err(|e| format!("Failed to write staged bundle archive: {}", e))?;
+        let extract_dir = unique_path(&download_root, &sanitize_stage_name(&title));
+        yibovibe_core::p2p::extract_bundle_archive(&archive_path, &extract_dir)?;
+        let _ = std::fs::remove_file(&archive_path);
+        let manifest = yibovibe_core::flow_store::build_bundle_manifest(&extract_dir)?;
+        let manifest_json = serde_json::to_string_pretty(&manifest)
+            .map_err(|e| format!("Failed to encode staged bundle manifest: {}", e))?;
+        let verified_hash = blake3::hash(manifest_json.as_bytes()).to_hex().to_string();
+        if verified_hash != record.entry.hash {
+            return Err("Downloaded NAS bundle hash verification failed".to_string());
+        }
+        (extract_dir, Some(manifest_json))
+    } else {
+        let final_path = unique_path(&download_root, &sanitize_stage_name(&title));
+        std::fs::write(&final_path, &bytes)
+            .map_err(|e| format!("Failed to write staged file: {}", e))?;
+        let verified_hash = yibovibe_core::flow_store::compute_file_blake3(&final_path)?;
+        if verified_hash != record.entry.hash {
+            return Err("Downloaded NAS file hash verification failed".to_string());
+        }
+        (final_path, None)
+    };
+
+    with_flow_store(|flow_store| {
+        flow_store.finalize_downloaded_entry(
+            entry_id,
+            &final_path,
+            manifest_json.as_deref(),
+            &transfer_id,
+            current_unix_ms(),
+        )
+    })?;
+
+    Ok(serde_json::json!({
+        "transfer_id": transfer_id,
+        "status": "completed",
+        "source": "nas_staged",
+        "stage_object_id": stage.id,
+    }))
+}
+
+/// Offer a local file/folder entry to one device; the target auto-accepts and
+/// pulls it over the P2P transfer path.
+#[tauri::command]
+pub async fn push_flowsync_entry_to_device(
+    state: tauri::State<'_, AppState>,
+    entry_id: i64,
+    target_device: u32,
+    target_device_name: String,
+) -> Result<serde_json::Value, String> {
+    let record = load_local_transferable_entry(entry_id, "device push")?;
+    let tx = state
+        .ws_tx
+        .lock()
+        .await
+        .clone()
+        .ok_or("FlowSync websocket is not connected")?;
+
+    let transfer_id = uuid::Uuid::new_v4().to_string();
+    let device_label = resolve_runtime_device_name(&state).await;
+    with_flow_store(|flow_store| {
+        flow_store.upsert_transfer_session(
+            entry_id,
+            &transfer_id,
+            "outbound",
+            "offered",
+            Some(&device_label),
+            Some(&target_device_name),
+            record.entry.size,
+            0,
+            current_unix_ms(),
+        )
+    })?;
+
+    yibovibe_core::clipboard::ClipboardMonitor::send_flow_entry_offer_to(
+        &record,
+        &tx,
+        &device_label,
+        vec![target_device],
+        true,
     )
+    .await;
+
+    Ok(serde_json::json!({ "transfer_id": transfer_id, "status": "offered" }))
+}
+
+#[tauri::command]
+pub async fn upload_flowsync_entry_to_nas(
+    state: tauri::State<'_, AppState>,
+    entry_id: i64,
+    ttl_seconds: Option<i32>,
+) -> Result<serde_json::Value, String> {
+    let record = load_local_transferable_entry(entry_id, "NAS staging")?;
+    let local_path = std::path::PathBuf::from(record.local_storage_path.clone().unwrap_or_default());
+
+    let (server_url, access_token) = require_runtime_server_auth(&state).await?;
+    let client = ApiClient::new(server_url);
+
+    let (send_path, cleanup_path) = if record.entry.entry_type == "bundle" {
+        let archive_path =
+            std::env::temp_dir().join(format!("yibovibe-stage-{}.zip", uuid::Uuid::new_v4()));
+        yibovibe_core::p2p::package_bundle_archive(&local_path, &archive_path)?;
+        (archive_path.clone(), Some(archive_path))
+    } else {
+        (local_path.clone(), None)
+    };
+
+    let result = upload_stage_payload(&client, &access_token, &record, &local_path, &send_path, ttl_seconds).await;
+    if let Some(path) = cleanup_path {
+        let _ = std::fs::remove_file(path);
+    }
+    let completed = result?;
+
+    with_flow_store(|flow_store| {
+        flow_store.mark_entry_nas_staged(
+            entry_id,
+            &completed.id,
+            stage_expire_at_ms(completed.ttl_seconds),
+            current_unix_ms(),
+        )
+    })?;
+
+    Ok(serde_json::json!({
+        "stage_object_id": completed.id,
+        "availability": "nas_staged",
+        "ttl_seconds": completed.ttl_seconds,
+    }))
+}
+
+async fn upload_stage_payload(
+    client: &ApiClient,
+    access_token: &str,
+    record: &yibovibe_core::flow_store::FlowHistoryEntryRecord,
+    local_path: &std::path::Path,
+    send_path: &std::path::Path,
+    ttl_seconds: Option<i32>,
+) -> Result<yibovibe_core::api::FlowSyncStagedObjectInfo, String> {
+    let payload = std::fs::read(send_path).map_err(|e| {
+        format!(
+            "Failed to read staging payload {}: {}",
+            send_path.display(),
+            e
+        )
+    })?;
+    let size_bytes = payload.len() as i64;
+    let chunk_count = payload.len().max(1).div_ceil(FLOWSYNC_STAGE_CHUNK_BYTES) as i32;
+    let title = record.title.clone().unwrap_or_else(|| {
+        local_path
+            .file_name()
+            .and_then(|v| v.to_str())
+            .unwrap_or("flowsync-object")
+            .to_string()
+    });
+    let stage = client
+        .create_flowsync_staged_object(
+            access_token,
+            &yibovibe_core::api::FlowSyncCreateStageRequest {
+                kind: record.entry.entry_type.clone(),
+                root_hash: record.entry.hash.clone(),
+                title,
+                manifest_json: record.manifest_json.clone().unwrap_or_default(),
+                size_bytes,
+                chunk_count,
+                ttl_seconds: ttl_seconds.unwrap_or(0),
+            },
+        )
+        .await?;
+
+    for (idx, chunk) in payload.chunks(FLOWSYNC_STAGE_CHUNK_BYTES).enumerate() {
+        client
+            .upload_flowsync_staged_chunk(access_token, &stage.id, idx as i32, chunk.to_vec())
+            .await?;
+    }
+    client
+        .complete_flowsync_staged_object(access_token, &stage.id)
+        .await
+}
+
+#[tauri::command]
+pub async fn list_my_flowsync_staged_objects(
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<yibovibe_core::api::FlowSyncStagedObjectInfo>, String> {
+    let (server_url, access_token) = require_runtime_server_auth(&state).await?;
+    let client = ApiClient::new(server_url);
+    client.list_flowsync_staged_objects(&access_token).await
+}
+
+#[tauri::command]
+pub async fn delete_my_flowsync_staged_object(
+    state: tauri::State<'_, AppState>,
+    stage_object_id: String,
+) -> Result<(), String> {
+    let (server_url, access_token) = require_runtime_server_auth(&state).await?;
+    let client = ApiClient::new(server_url);
+    client
+        .delete_flowsync_staged_object(&access_token, &stage_object_id)
+        .await?;
+    ensure_history_runtime_ready()?;
+    with_flow_store(|flow_store| {
+        flow_store.clear_stage_object(&stage_object_id, current_unix_ms())
+    })?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn list_my_flowsync_share_links(
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<yibovibe_core::api::FlowSyncShareLinkInfo>, String> {
+    let (server_url, access_token) = require_runtime_server_auth(&state).await?;
+    let client = ApiClient::new(server_url);
+    client.list_flowsync_share_links(&access_token).await
+}
+
+#[tauri::command]
+pub async fn create_flowsync_share_link(
+    state: tauri::State<'_, AppState>,
+    stage_object_id: String,
+    ttl_seconds: i32,
+    max_downloads: i32,
+) -> Result<yibovibe_core::api::FlowSyncShareLinkInfo, String> {
+    let (server_url, access_token) = require_runtime_server_auth(&state).await?;
+    let client = ApiClient::new(server_url);
+    client
+        .create_flowsync_share_link(
+            &access_token,
+            &yibovibe_core::api::FlowSyncCreateShareLinkRequest {
+                stage_object_id,
+                ttl_seconds,
+                max_downloads,
+            },
+        )
+        .await
+}
+
+#[tauri::command]
+pub async fn disable_my_flowsync_share_link(
+    state: tauri::State<'_, AppState>,
+    share_link_id: u32,
+) -> Result<yibovibe_core::api::FlowSyncShareLinkInfo, String> {
+    let (server_url, access_token) = require_runtime_server_auth(&state).await?;
+    let client = ApiClient::new(server_url);
+    client
+        .disable_flowsync_share_link(&access_token, share_link_id)
+        .await
 }
