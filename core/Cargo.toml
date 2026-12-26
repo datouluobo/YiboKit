@@ -25,9 +25,6 @@ aes-gcm = "0.10.3"
 rand = "0.8.5"
 base64 = "0.22.1"
 
-# OS System Tray Integration (From Spike 3)
-tray-icon = "0.14"
-tao = "0.30"
 arboard = "3.4"
 image = { version = "0.24", default-features = false, features = ["png", "jpeg"] }
 uuid = { version = "1.21.0", features = ["v4"] }
@@ -52,7 +49,8 @@ windows = { version = "0.52", features = [
     "Win32_UI_Input_Ime",
     "Win32_Globalization",
     "Win32_Graphics_Gdi",
-    "Win32_System_DataExchange"
+    "Win32_System_DataExchange",
+    "Win32_Security_Cryptography"
 ] }
 clipboard-win = "5.4.1"
 

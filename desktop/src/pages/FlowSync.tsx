@@ -441,20 +441,19 @@ export default function FlowSync() {
     const tryRestoreServerSession = useCallback(async () => {
         const serverUrl = localStorage.getItem("yibovibe_server_url") || "";
         const username = localStorage.getItem("yibovibe_username") || "";
-        const savedPwdB64 = localStorage.getItem("yibovibe_saved_pwd") || "";
         const deviceName = localStorage.getItem("yibovibe_device_name") || "Sim-PC-1";
 
-        if (!serverUrl || !username || !savedPwdB64) {
+        if (!serverUrl || !username) {
             return false;
         }
 
         try {
-            const password = atob(savedPwdB64);
-            const result: { success: boolean; role: string } = await invoke("connect_engine", {
+            // Backend re-logs in with the password from Credential Manager.
+            const result: { success: boolean; role: string } = await invoke("reconnect_engine", {
                 serverUrl,
                 username,
-                password,
                 deviceName,
+                force: true,
             });
             if (result.success) {
                 localStorage.setItem("yibovibe_user_role", result.role);

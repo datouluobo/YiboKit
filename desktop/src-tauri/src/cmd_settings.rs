@@ -156,7 +156,6 @@ pub async fn force_override_remote(_server_url: String, _username: String) -> Re
 pub async fn manual_vault_compaction(
     _server_url: String,
     username: String,
-    _password: String,
 ) -> Result<bool, String> {
     log::info!("Triggering manual Vault Compaction for user: {}", username);
     tokio::time::sleep(std::time::Duration::from_millis(1500)).await;

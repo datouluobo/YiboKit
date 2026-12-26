@@ -24,12 +24,6 @@ pub fn get_data_dir() -> PathBuf {
     crate::local_auth::get_active_user_dir()
 }
 
-fn probe_secrets_path() -> PathBuf {
-    let mut path = AppConfig::config_path();
-    path.set_file_name("probe_secrets.json");
-    path
-}
-
 fn derive_probe_backup_key(config: &AppConfig) -> Result<[u8; 32], String> {
     if config.local_password_hash.trim().is_empty() || config.local_kdf_salt.trim().is_empty() {
         return Err(
@@ -69,7 +63,7 @@ pub fn export_config(dest_path: &str) -> Result<(), String> {
         "dictionaries".to_string(),
     ];
 
-    if backup_config.flowprobe_backup_keys && probe_secrets_path().exists() {
+    if backup_config.flowprobe_backup_keys && crate::secret_store::probe_secrets_exist() {
         manifest_components.push(PROBE_SECRETS_BACKUP_NAME.to_string());
     }
 
@@ -128,11 +122,8 @@ pub fn export_config(dest_path: &str) -> Result<(), String> {
     }
 
     if backup_config.flowprobe_backup_keys {
-        let secrets_path = probe_secrets_path();
-        if secrets_path.exists() {
+        if let Some(secrets_bytes) = crate::secret_store::load_probe_secrets_plain()? {
             let key = derive_probe_backup_key(&backup_config)?;
-            let secrets_bytes = fs::read(&secrets_path)
-                .map_err(|e| format!("Failed to read FlowProbe secrets: {}", e))?;
             let encrypted = encrypt_payload(&secrets_bytes, &key, PROBE_SECRETS_AAD)?;
             zip.start_file(PROBE_SECRETS_BACKUP_NAME, options)
                 .map_err(|e| e.to_string())?;
@@ -203,7 +194,7 @@ pub fn import_config(src_path: &str) -> Result<(), String> {
             .map_err(|e| format!("Failed to parse imported config.json: {}", e))?;
         let key = derive_probe_backup_key(&imported_config)?;
         let decrypted = decrypt_payload(&encrypted, &key, PROBE_SECRETS_AAD)?;
-        fs::write(probe_secrets_path(), decrypted)
+        crate::secret_store::save_probe_secrets_plain(&decrypted)
             .map_err(|e| format!("Failed to restore FlowProbe secrets: {}", e))?;
     }
 

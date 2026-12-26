@@ -222,6 +222,10 @@ pub struct AppConfig {
     pub is_window_config_unified: bool,
     #[serde(default)]
     pub cache: CacheConfig,
+    /// Escape hatch for self-signed NAS certificates. Off by default; only
+    /// editable in config.json. When false, server TLS certificates are verified.
+    #[serde(default)]
+    pub allow_insecure_tls: bool,
 }
 
 fn default_min_chars() -> usize {
@@ -644,6 +648,7 @@ impl AppConfig {
             hint_window: WindowConfig::default(),
             is_window_config_unified: false,
             cache: CacheConfig::default(),
+            allow_insecure_tls: false,
         };
         cfg.save();
         cfg
@@ -668,6 +673,14 @@ impl AppConfig {
             Err(e) => error!("Failed to serialize config: {}", e),
         }
     }
+}
+
+/// Whether TLS certificate verification is disabled (config.json opt-in).
+pub fn allow_insecure_tls() -> bool {
+    GLOBAL_CONFIG
+        .read()
+        .map(|cfg| cfg.allow_insecure_tls)
+        .unwrap_or(false)
 }
 
 pub fn get_settings() -> (bool, usize, bool, bool) {

@@ -17,16 +17,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
 use std::convert::Infallible;
-use std::fs;
 use std::net::UdpSocket;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
 use yibovibe_core::config::{
-    AppConfig, ProbeCredential, ProbeProtocol, ProbeProxyConfig, ProbeRoute, ProbeRouteKind,
+    ProbeCredential, ProbeProtocol, ProbeProxyConfig, ProbeRoute, ProbeRouteKind,
     GLOBAL_CONFIG,
 };
 
@@ -2361,20 +2359,14 @@ fn build_http_client(timeout_ms: u64) -> Result<Client, String> {
         .map_err(|e| format!("Failed to build HTTP client: {e}"))
 }
 
-fn probe_secrets_path() -> PathBuf {
-    let mut path = AppConfig::config_path();
-    path.set_file_name("probe_secrets.json");
-    path
-}
-
+/// API keys are stored DPAPI-sealed (see yibovibe_core::secret_store);
+/// a legacy plaintext probe_secrets.json is migrated on first read.
 fn load_probe_secrets() -> Result<ProbeSecretsFile, String> {
-    let path = probe_secrets_path();
-    if !path.exists() {
+    let Some(bytes) = yibovibe_core::secret_store::load_probe_secrets_plain()? else {
         return Ok(ProbeSecretsFile::default());
-    }
-
-    let content =
-        fs::read_to_string(&path).map_err(|e| format!("Failed to read probe secrets: {e}"))?;
+    };
+    let content = String::from_utf8(bytes)
+        .map_err(|e| format!("Failed to decode probe secrets: {e}"))?;
     let api_keys = serde_json::from_str::<HashMap<String, String>>(&content)
         .or_else(|_| {
             serde_json::from_str::<Value>(&content).map(|value| {
@@ -2397,10 +2389,9 @@ fn load_probe_secrets() -> Result<ProbeSecretsFile, String> {
 }
 
 fn save_probe_secrets(secrets: &ProbeSecretsFile) -> Result<(), String> {
-    let path = probe_secrets_path();
     let json = serde_json::to_string_pretty(&secrets.api_keys)
         .map_err(|e| format!("Failed to serialize probe secrets: {e}"))?;
-    fs::write(path, json).map_err(|e| format!("Failed to save probe secrets: {e}"))
+    yibovibe_core::secret_store::save_probe_secrets_plain(json.as_bytes())
 }
 
 async fn probe_custom(

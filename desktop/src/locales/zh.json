@@ -31,6 +31,7 @@
         "placeholder_device_name": "例如: Sim-PC-1 或 办公室常用机",
         "master_password": "主加密密码 (Master Password)",
         "placeholder_password": "用于在本地计算生成主密钥",
+        "placeholder_password_saved": "已保存（留空即可使用已保存的密码）",
         "register_password_hint": "主密码至少需要 8 个字符。建议使用更长、自己能稳定记住的密码，用于更好地保护本地加密数据与主密钥派生过程。",
         "btn_login": "解密并登入",
         "btn_register": "创建并派生主密钥",
@@ -68,7 +69,8 @@
         "password_hint_warning": "请勿在提示中直接包含密码本身。",
         "password_hint_label": "密码提示：",
         "failed_attempts": "已失败 {{count}} 次",
-        "error_account_disabled": "该账号已被管理员禁用，请联系管理员。"
+        "error_account_disabled": "该账号已被管理员禁用，请联系管理员。",
+        "error_password_required": "未找到已保存的密码，请输入密码后登录。"
     },
     "dashboard": {
         "tab_sync": "仪表盘",

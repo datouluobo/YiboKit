@@ -31,6 +31,7 @@
         "placeholder_device_name": "e.g. Sim-PC-1 or Office Manager",
         "master_password": "Master Password",
         "placeholder_password": "Used to derive Master Key (MK)",
+        "placeholder_password_saved": "Saved (leave empty to use the saved password)",
         "register_password_hint": "Use at least 8 characters. A longer master password is easier to remember safely and provides better protection for your encrypted local data.",
         "btn_login": "Decrypt & Login",
         "btn_register": "Create & Derive MK",
@@ -68,7 +69,8 @@
         "password_hint_warning": "Do not include the actual password in the hint.",
         "password_hint_label": "Password hint:",
         "failed_attempts": "Failed {{count}} time(s)",
-        "error_account_disabled": "This account has been disabled. Please contact the administrator."
+        "error_account_disabled": "This account has been disabled. Please contact the administrator.",
+        "error_password_required": "No saved password found. Please enter your password."
     },
     "dashboard": {
         "tab_sync": "Dashboard",

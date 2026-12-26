@@ -55,12 +55,11 @@ export default function Login() {
     const [username, setUsername] = useState(() => localStorage.getItem('yibovibe_username') || "admin");
     const [rememberPwd, setRememberPwd] = useState(() => localStorage.getItem('yibovibe_remember_pwd') === 'true');
     const [autoLogin, setAutoLogin] = useState(() => localStorage.getItem('yibovibe_auto_login') === 'true');
-    const [password, setPassword] = useState(() => {
-        if (localStorage.getItem('yibovibe_remember_pwd') === 'true') {
-            try { return atob(localStorage.getItem('yibovibe_saved_pwd') || ""); } catch { return ""; }
-        }
-        return "";
-    });
+    // Saved password lives in Windows Credential Manager (backend). The
+    // field stays empty; hasSavedPwd lets the user log in without typing.
+    const [password, setPassword] = useState("");
+    const [hasSavedPwd, setHasSavedPwd] = useState(false);
+    const [savedPwdChecked, setSavedPwdChecked] = useState(false);
     const [deviceName, setDeviceName] = useState(() => localStorage.getItem('yibovibe_device_name') || "Sim-PC-1");
     const [passwordHint, setPasswordHint] = useState("");
     const [loginHint, setLoginHint] = useState<{ attempts: number; hint: string } | null>(null);
@@ -71,18 +70,57 @@ export default function Login() {
     const [showConflictModal, setShowConflictModal] = useState(false);
     const [renameValue, setRenameValue] = useState("");
 
+    // One-time migration of the legacy base64 password from localStorage into
+    // the credential store, then check whether a saved password exists.
     useEffect(() => {
-        // Auto-login on mount if enabled
+        let cancelled = false;
+        (async () => {
+            const legacy = localStorage.getItem('yibovibe_saved_pwd');
+            const legacyUrl = localStorage.getItem('yibovibe_server_url') || serverUrl;
+            const legacyUser = localStorage.getItem('yibovibe_username') || username;
+            if (legacy) {
+                try {
+                    await invoke("save_credential", { serverUrl: legacyUrl, username: legacyUser, password: atob(legacy) });
+                    localStorage.removeItem('yibovibe_saved_pwd');
+                } catch (e) {
+                    console.warn("Failed to migrate saved password:", e);
+                }
+            }
+            try {
+                const has = await invoke<boolean>("has_saved_credential", { serverUrl, username });
+                if (!cancelled) setHasSavedPwd(has && localStorage.getItem('yibovibe_remember_pwd') === 'true');
+            } catch {
+                if (!cancelled) setHasSavedPwd(false);
+            } finally {
+                if (!cancelled) setSavedPwdChecked(true);
+            }
+        })();
+        return () => { cancelled = true; };
+    }, []); // Only run once on mount
+
+    // Re-check when the user edits server/account (saved per server+user).
+    useEffect(() => {
+        if (!savedPwdChecked) return;
+        const timer = setTimeout(() => {
+            invoke<boolean>("has_saved_credential", { serverUrl, username })
+                .then((has) => setHasSavedPwd(has && localStorage.getItem('yibovibe_remember_pwd') === 'true'))
+                .catch(() => setHasSavedPwd(false));
+        }, 300);
+        return () => clearTimeout(timer);
+    }, [serverUrl, username]);
+
+    useEffect(() => {
+        // Auto-login on mount if enabled (uses the saved credential)
+        if (!savedPwdChecked) return;
         const shouldAuto = localStorage.getItem('yibovibe_auto_login') === 'true';
-        if (shouldAuto && username && password && !isRegistering) {
-            // Briefly wait to ensure translations/context are ready if needed
+        if (shouldAuto && username && hasSavedPwd && !isRegistering) {
             const timer = setTimeout(() => {
                 const fakeEvent = { preventDefault: () => { } } as React.FormEvent;
                 handleAuth(fakeEvent);
             }, 300);
             return () => clearTimeout(timer);
         }
-    }, []); // Only run once on mount
+    }, [savedPwdChecked]); // Once, after the saved-credential check
 
     const updateHistory = (url: string) => {
         const updated = [url, ...urlHistory.filter(h => h !== url)].slice(0, 5);
@@ -125,11 +163,13 @@ export default function Login() {
                     setErrorMsg(formatOperationError(t, "AUTH_REGISTER_FAILED", "login.error_register_failed"));
                 }
             } else {
+                // Empty password -> backend uses the saved credential.
                 const result: { success: boolean; role: string } = await invoke("connect_engine", {
                     serverUrl,
                     username,
-                    password,
+                    password: password || null,
                     deviceName,
+                    remember: rememberPwd,
                 });
 
                 if (result.success) {
@@ -140,7 +180,6 @@ export default function Login() {
                     localStorage.setItem('yibovibe_user_role', result.role);
                     if (rememberPwd) {
                         localStorage.setItem('yibovibe_remember_pwd', 'true');
-                        localStorage.setItem('yibovibe_saved_pwd', btoa(password));
                         if (autoLogin) {
                             localStorage.setItem('yibovibe_auto_login', 'true');
                         } else {
@@ -148,7 +187,6 @@ export default function Login() {
                         }
                     } else {
                         localStorage.removeItem('yibovibe_remember_pwd');
-                        localStorage.removeItem('yibovibe_saved_pwd');
                         localStorage.removeItem('yibovibe_auto_login');
                     }
                     updateHistory(serverUrl);
@@ -159,7 +197,10 @@ export default function Login() {
             }
         } catch (error) {
             const errStr = String(error);
-            if (!isRegistering && errStr.includes("LOGIN_HINT:")) {
+            if (!isRegistering && errStr.includes("NO_SAVED_CREDENTIAL")) {
+                setHasSavedPwd(false);
+                setErrorMsg(t("login.error_password_required"));
+            } else if (!isRegistering && errStr.includes("LOGIN_HINT:")) {
                 try {
                     const parts = errStr.split("LOGIN_HINT:")[1].split(":");
                     const attempts = parseInt(parts[0], 10);
@@ -373,10 +414,10 @@ export default function Login() {
                                 type="password"
                                 className="modern-input"
                                 style={{ paddingLeft: 40 }}
-                                placeholder={t('login.placeholder_password')}
+                                placeholder={hasSavedPwd && !isRegistering ? t('login.placeholder_password_saved') : t('login.placeholder_password')}
                                 value={password}
                                 onChange={(e) => setPassword(e.target.value)}
-                                required
+                                required={isRegistering || !hasSavedPwd}
                             />
                         </div>
                         {isRegistering && (

@@ -240,7 +240,6 @@ pub async fn get_vault_sync_status(
     state: tauri::State<'_, AppState>,
     server_url: String,
     username: String,
-    password: String,
 ) -> Result<VaultSyncStatus, String> {
     let local_updated_at = {
         let cfg = yibovibe_core::config::GLOBAL_CONFIG.read().unwrap();
@@ -257,6 +256,8 @@ pub async fn get_vault_sync_status(
             status_msg: "未连接至远程 Vault 云端".to_string(),
         });
     }
+    // Password comes from Credential Manager, never from the frontend.
+    let password = crate::cmd_credentials::resolve_password(&server_url, &username, None)?;
 
     let config_fingerprint = {
         let cfg = yibovibe_core::config::GLOBAL_CONFIG.read().unwrap();
@@ -330,8 +331,9 @@ pub async fn resolve_sync_conflict(
     action: String,
     server_url: String,
     username: String,
-    password: String,
 ) -> Result<bool, String> {
+    // Password comes from Credential Manager, never from the frontend.
+    let _password = crate::cmd_credentials::resolve_password(&server_url, &username, None)?;
     info!("Resolving sync conflict with action: {}", action);
     let config_fingerprint = {
         let cfg = yibovibe_core::config::GLOBAL_CONFIG.read().unwrap();

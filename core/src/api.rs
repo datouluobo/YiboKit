@@ -190,7 +190,7 @@ impl ApiClient {
         Self {
             base_url,
             client: Client::builder()
-                .danger_accept_invalid_certs(true)
+                .danger_accept_invalid_certs(crate::config::allow_insecure_tls())
                 .timeout(Duration::from_secs(5))
                 .build()
                 .unwrap_or_else(|_| Client::new()),

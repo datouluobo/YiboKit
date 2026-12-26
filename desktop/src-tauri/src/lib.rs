@@ -10,6 +10,7 @@ mod probe;
 // ── Extracted command modules (see corresponding cmd_*.rs) ──
 mod cmd_admin;
 mod cmd_clipboard;
+mod cmd_credentials;
 mod cmd_engineering;
 mod cmd_flowsync;
 mod cmd_probe;
@@ -576,6 +577,10 @@ pub fn run() {
             // ── Engineering ──
             cmd_engineering::register_engine,
             cmd_engineering::connect_engine,
+            cmd_engineering::reconnect_engine,
+            cmd_credentials::has_saved_credential,
+            cmd_credentials::save_credential,
+            cmd_credentials::delete_saved_credential,
             cmd_engineering::logout_engine,
             cmd_engineering::get_user_role,
             // ── Probe ──

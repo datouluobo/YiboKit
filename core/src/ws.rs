@@ -43,9 +43,13 @@ impl WsClient {
             HeaderValue::from_str(&format!("Bearer {}", token))?,
         );
 
+        let insecure = crate::config::allow_insecure_tls();
+        if insecure {
+            log::warn!("TLS certificate verification disabled (allow_insecure_tls=true)");
+        }
         let mut builder = TlsConnector::builder();
-        builder.danger_accept_invalid_certs(true);
-        let connector = Connector::NativeTls(builder.build().unwrap());
+        builder.danger_accept_invalid_certs(insecure);
+        let connector = Connector::NativeTls(builder.build()?);
 
         let (ws_stream, response) =
             connect_async_tls_with_config(request, None, false, Some(connector)).await?;

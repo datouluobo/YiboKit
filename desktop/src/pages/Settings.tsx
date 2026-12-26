@@ -56,9 +56,11 @@ export default function Settings() {
     const handleVaultAction = async (action: string) => {
         const serverUrl = localStorage.getItem('yibovibe_server_url');
         const username = localStorage.getItem('yibovibe_username');
-        const savedPwdB64 = localStorage.getItem('yibovibe_saved_pwd');
+        const hasSaved = serverUrl && username && serverUrl !== 'local'
+            ? await invoke<boolean>("has_saved_credential", { serverUrl, username }).catch(() => false)
+            : false;
 
-        if (!serverUrl || serverUrl === 'local' || !username || !savedPwdB64) {
+        if (!serverUrl || serverUrl === 'local' || !username || !hasSaved) {
             setAlertDialog({
                 isOpen: true,
                 message: formatOperationError(t, "SETTINGS_REMOTE_ACCOUNT_REQUIRED", "settings.error_remote_account_required"),
@@ -67,8 +69,6 @@ export default function Settings() {
             return;
         }
 
-        const password = atob(savedPwdB64);
-
         setConfirmDialog({
             isOpen: true,
             message: "这将执行极端的底层数据库操作，是否确认？",
@@ -76,13 +76,13 @@ export default function Settings() {
                 setSyncLoading(true);
                 try {
                     if (action === "compact") {
-                        await invoke("manual_vault_compaction", { serverUrl, username, password });
+                        await invoke("manual_vault_compaction", { serverUrl, username });
                         setAlertDialog({ isOpen: true, message: "Vault 黑盒收缩整理成功！", type: 'success' });
                     } else if (action === "push") {
-                        await invoke("resolve_sync_conflict", { action: "push_local", serverUrl, username, password });
+                        await invoke("resolve_sync_conflict", { action: "push_local", serverUrl, username });
                         setAlertDialog({ isOpen: true, message: "本地 Vault 成功强制覆盖云端！", type: 'success' });
                     } else if (action === "pull") {
-                        await invoke("resolve_sync_conflict", { action: "pull_remote", serverUrl, username, password });
+                        await invoke("resolve_sync_conflict", { action: "pull_remote", serverUrl, username });
                         setAlertDialog({
                             isOpen: true,
                             message: "服务器 Vault 指令下载并在本地覆盖完成，即将刷新应用。",
