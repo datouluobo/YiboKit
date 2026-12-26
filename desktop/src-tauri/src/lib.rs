@@ -412,6 +412,7 @@ pub fn run() {
     builder
         .setup(move |app| {
             spawn_sync_channel_guard(app.handle().clone());
+            tauri::async_runtime::spawn(probe::autostart_proxy_if_configured());
 
             use tauri::menu::{Menu, MenuItem};
             use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};

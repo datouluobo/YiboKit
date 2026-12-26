@@ -5,18 +5,15 @@ import { invoke } from "@tauri-apps/api/core";
 import Login from "./pages/Login";
 import Layout from "./components/Layout";
 
-const FlowDeck = lazy(() => import("./pages/FlowDeck"));
 const FlowMind = lazy(() => import("./pages/FlowMind"));
 const FlowSync = lazy(() => import("./pages/FlowSync"));
-const FlowProbeSources = lazy(() => import("./pages/FlowProbeSources"));
-const FlowProbeRelay = lazy(() => import("./pages/FlowProbeRelay"));
+const FlowProbe = lazy(() => import("./pages/FlowProbe"));
 const FlowRules = lazy(() => import("./pages/FlowRules"));
 const Settings = lazy(() => import("./pages/Settings"));
 const FlowInfo = lazy(() => import("./pages/FlowInfo"));
 const FlowKeys = lazy(() => import("./pages/FlowKeys"));
 const HintWindow = lazy(() => import("./pages/HintWindow"));
 const Admin = lazy(() => import("./pages/Admin"));
-const Resources = lazy(() => import('./pages/Resources'));
 
 import "./App.css";
 
@@ -127,13 +124,13 @@ function App() {
             <Route path="/" element={<Login />} />
             <Route path="/hint" element={<Suspense fallback={<PageFallback />}><HintWindow /></Suspense>} />
             <Route path="/app" element={<Layout />}>
-              <Route index element={<Navigate to="/app/flowdeck" replace />} />
-              <Route path="resources" element={<Suspense fallback={<PageFallback />}><Resources /></Suspense>} />
-              <Route path="flowdeck" element={<Suspense fallback={<PageFallback />}><FlowDeck /></Suspense>} />
+              <Route index element={<Navigate to="/app/flowmind" replace />} />
+              <Route path="flowdeck" element={<Navigate to="/app/flowmind" replace />} />
               <Route path="flowmind" element={<Suspense fallback={<PageFallback />}><FlowMind /></Suspense>} />
               <Route path="flowsync" element={<Suspense fallback={<PageFallback />}><FlowSync /></Suspense>} />
-              <Route path="flowprobe-sources" element={<Suspense fallback={<PageFallback />}><FlowProbeSources /></Suspense>} />
-              <Route path="flowprobe-relay" element={<Suspense fallback={<PageFallback />}><FlowProbeRelay /></Suspense>} />
+              <Route path="flowprobe" element={<Suspense fallback={<PageFallback />}><FlowProbe /></Suspense>} />
+              <Route path="flowprobe-sources" element={<Navigate to="/app/flowprobe" replace />} />
+              <Route path="flowprobe-relay" element={<Navigate to="/app/flowprobe?tab=relay" replace />} />
               <Route path="flowrules" element={<Suspense fallback={<PageFallback />}><FlowRules /></Suspense>} />
               <Route path="settings" element={<Suspense fallback={<PageFallback />}><Settings /></Suspense>} />
               <Route path="flowinfo" element={<Suspense fallback={<PageFallback />}><FlowInfo /></Suspense>} />

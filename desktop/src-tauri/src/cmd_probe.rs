@@ -42,12 +42,16 @@ pub async fn list_probe_route_models(
 
 #[tauri::command]
 pub async fn start_probe_proxy() -> Result<probe::ProbeProxyStatusPayload, String> {
-    probe::start_proxy().await
+    let status = probe::start_proxy().await?;
+    probe::set_proxy_auto_start(true)?;
+    Ok(status)
 }
 
 #[tauri::command]
 pub async fn stop_probe_proxy() -> Result<probe::ProbeProxyStatusPayload, String> {
-    probe::stop_proxy().await
+    let status = probe::stop_proxy().await?;
+    probe::set_proxy_auto_start(false)?;
+    Ok(status)
 }
 
 #[tauri::command]

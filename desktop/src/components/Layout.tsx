@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
     LayoutDashboard, Flame, ShieldCheck, Settings, LogOut, BookOpen, Keyboard, Shield, Database,
-    ArrowRightLeft, Sparkles
+    Sparkles
 } from "lucide-react";
 
 interface NavItem {
@@ -18,13 +18,11 @@ interface NavItem {
 }
 
 const BASE_NAV: NavItem[] = [
-    // Group 1: Dashboard
-    { id: "flowdeck", path: "/app/flowdeck", icon: LayoutDashboard, labelKey: "nav.flowdeck", tooltipKey: "nav.tooltip_flowdeck" },
+    // Group 1: Input
     { id: "flowmind", path: "/app/flowmind", icon: Sparkles, labelKey: "nav.flowmind", tooltipKey: "nav.tooltip_flowmind" },
 
     // Group 2: Capability Layer
-    { id: "flowprobe-sources", path: "/app/flowprobe-sources", icon: Database, labelKey: "nav.flowprobe_sources", tooltipKey: "nav.tooltip_flowprobe_sources" },
-    { id: "flowprobe-relay", path: "/app/flowprobe-relay", icon: ArrowRightLeft, labelKey: "nav.flowprobe_relay", tooltipKey: "nav.tooltip_flowprobe_relay" },
+    { id: "flowprobe", path: "/app/flowprobe", icon: Database, labelKey: "nav.flowprobe", tooltipKey: "nav.tooltip_flowprobe" },
     { id: "flowsync", path: "/app/flowsync", icon: Flame, labelKey: "nav.flowsync", tooltipKey: "nav.tooltip_flowsync" },
     { id: "flowkeys", path: "/app/flowkeys", icon: Keyboard, labelKey: "nav.flowkeys", tooltipKey: "nav.tooltip_flowkeys" },
     { id: "flowrules", path: "/app/flowrules", icon: ShieldCheck, labelKey: "nav.flowrules", tooltipKey: "nav.tooltip_flowrules" },
@@ -114,8 +112,8 @@ export default function Layout() {
                 <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '2px', padding: '0 12px', overflowY: 'auto' }}>
                     {navItems.map((item, idx) => {
                         const isActive = location.pathname === item.path;
-                        // groupDividers 基于 BASE_NAV 末尾索引
-                        const groupDividers = [7]; // before these indices
+                        // divider before Settings (last BASE_NAV item)
+                        const groupDividers = [BASE_NAV.length - 1]; // before these indices
                         const showDivider = groupDividers.includes(idx);
                         return (
                             <div key={item.id}>

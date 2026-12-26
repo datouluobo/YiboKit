@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { Lock, User, Server, ChevronDown, RefreshCcw } from "lucide-react";
+import { Lock, User, Server, ChevronDown } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
@@ -69,8 +69,6 @@ export default function Login() {
     const [isRegistering, setIsRegistering] = useState(false);
     const [successMsg, setSuccessMsg] = useState("");
     const [showConflictModal, setShowConflictModal] = useState(false);
-    const [showSyncConflictModal, setShowSyncConflictModal] = useState<{ isOpen: boolean, files: string[] }>({ isOpen: false, files: [] });
-    const [conflictResolutions, setConflictResolutions] = useState<Record<string, 'keep_local' | 'take_remote'>>({});
     const [renameValue, setRenameValue] = useState("");
 
     useEffect(() => {
@@ -176,17 +174,6 @@ export default function Login() {
                 setErrorMsg(t("login.error_account_disabled"));
             } else if (isRegistering && (errStr.includes("err") || errStr.toLowerCase().includes("exist") || errStr.includes("409"))) {
                 setShowConflictModal(true);
-            } else if (!isRegistering && errStr.includes("SYNC_CONFLICT_DIVERGED:")) {
-                try {
-                    const jsonPart = errStr.split("SYNC_CONFLICT_DIVERGED:")[1];
-                    const files = JSON.parse(jsonPart);
-                    const initialResolutions: Record<string, 'keep_local' | 'take_remote'> = {};
-                    files.forEach((f: string) => initialResolutions[f] = 'keep_local');
-                    setConflictResolutions(initialResolutions);
-                    setShowSyncConflictModal({ isOpen: true, files });
-                } catch {
-                    setErrorMsg(formatOperationError(t, "SYNC_CONFLICT_PARSE_FAILED", "login.error_conflict_parse_failed", { detail: errStr }));
-                }
             } else {
                 setErrorMsg(resolveAuthError(errStr, isRegistering, t));
             }
@@ -562,85 +549,6 @@ export default function Login() {
                 )}
             </AnimatePresence>
 
-            {/* Sync Conflict Modal */}
-            {/* Sync Conflict Modal */}
-            <AnimatePresence>
-                {showSyncConflictModal.isOpen && (
-                    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", backdropFilter: "blur(4px)", zIndex: 999, display: "flex", alignItems: "center", justifyContent: "center" }}>
-                        <motion.div
-                            initial={{ scale: 0.9, opacity: 0 }}
-                            animate={{ scale: 1, opacity: 1 }}
-                            exit={{ scale: 0.9, opacity: 0 }}
-                            style={{ background: "var(--color-surface-elevated)", padding: 24, borderRadius: 12, width: 480, boxShadow: "var(--shadow-glass)" }}
-                        >
-                            <h3 style={{ marginTop: 0, color: "var(--color-text-main)", display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                <RefreshCcw size={20} color="var(--color-danger)" />
-                                数据同步冲突
-                            </h3>
-                            <p style={{ color: "var(--color-text-muted)", fontSize: 13, lineHeight: 1.5, marginBottom: '20px' }}>
-                                您的本机数据与云端数据发生了部分文件级别冲突（核心文件双端均被修改过）。请逐一选择保留哪个版本的数据：
-                            </p>
-
-                            <div style={{ display: "flex", flexDirection: "column", gap: 12, maxHeight: 300, overflowY: 'auto', marginBottom: 20 }}>
-                                {showSyncConflictModal.files.map(file => (
-                                    <div key={file} style={{ background: "var(--color-bg-base)", padding: '12px', borderRadius: '8px', border: '1px solid var(--color-glass-border)' }}>
-                                        <div style={{ fontSize: 14, fontWeight: 500, marginBottom: 8 }}>📄 {file}</div>
-                                        <div style={{ display: 'flex', gap: 8 }}>
-                                            <button
-                                                className={conflictResolutions[file] === 'keep_local' ? 'btn-primary' : 'btn-outline'}
-                                                style={{ flex: 1, padding: '6px', fontSize: 13 }}
-                                                onClick={() => setConflictResolutions(prev => ({ ...prev, [file]: 'keep_local' }))}
-                                            >
-                                                保留本机数据
-                                            </button>
-                                            <button
-                                                className={conflictResolutions[file] === 'take_remote' ? 'btn-primary' : 'btn-outline'}
-                                                style={{ flex: 1, padding: '6px', fontSize: 13 }}
-                                                onClick={() => setConflictResolutions(prev => ({ ...prev, [file]: 'take_remote' }))}
-                                            >
-                                                使用云端数据
-                                            </button>
-                                        </div>
-                                    </div>
-                                ))}
-                            </div>
-
-                            <button className="btn-primary" style={{ width: "100%", background: "var(--color-danger)", border: "none" }} onClick={async () => {
-                                setLoading(true);
-                                setShowSyncConflictModal({ isOpen: false, files: [] });
-                                try {
-                                    await invoke("resolve_file_conflicts", {
-                                        resolutions: conflictResolutions,
-                                        serverUrl,
-                                        username,
-                                        password
-                                    });
-                                    // Once resolved successfully, navigate through
-                                    localStorage.setItem('yibovibe_server_url', serverUrl);
-                                    localStorage.setItem('yibovibe_username', username);
-                                    localStorage.setItem('yibovibe_connected_at', new Date().toISOString());
-                                    if (rememberPwd) {
-                                        localStorage.setItem('yibovibe_remember_pwd', 'true');
-                                        localStorage.setItem('yibovibe_saved_pwd', btoa(password));
-                                    }
-                                    updateHistory(serverUrl);
-                                    setLoading(false);
-                                    navigate("/app");
-                                } catch (e) {
-                                    setErrorMsg(formatOperationError(t, "SYNC_CONFLICT_RESOLVE_FAILED", "login.error_conflict_resolve_failed", { detail: String(e) }));
-                                    setLoading(false);
-                                }
-                            }}>
-                                🚀 确认合并计划并覆盖
-                            </button>
-
-                            <button className="btn-ghost" style={{ marginTop: 12, width: "100%", fontSize: 13, color: "var(--color-text-muted)" }} onClick={() => setShowSyncConflictModal({ isOpen: false, files: [] })}>
-                                取消登录
-                            </button>
-                        </motion.div>
-                    </div>
-                )}
-            </AnimatePresence>
         </div>
     );
 }

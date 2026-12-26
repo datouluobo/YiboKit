@@ -357,6 +357,9 @@ export default function FlowMind() {
                     <p style={{ color: 'var(--color-text-muted)', fontSize: '13px', marginTop: '6px' }}>
                         {t('flowmind.subtitle')}
                     </p>
+                    <p style={{ color: flowhintOn ? 'var(--color-text-muted)' : '#f59e0b', fontSize: '12px', marginTop: '4px' }}>
+                        {flowhintOn ? t('flowmind.flowhint_rules_hint_on') : t('flowmind.flowhint_rules_hint_off')}
+                    </p>
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
@@ -444,6 +447,7 @@ export default function FlowMind() {
                     </button>
                     <button
                         onClick={toggleFlowhint}
+                        title={t('flowmind.flowhint_toggle_tooltip')}
                         style={{
                             background: flowhintOn ? 'rgba(34, 197, 94, 0.12)' : 'var(--color-surface)',
                             border: `1px solid ${flowhintOn ? 'rgba(34, 197, 94, 0.3)' : 'var(--color-border)'}`,

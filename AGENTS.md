@@ -16,7 +16,6 @@ YiboVibe 当前是桌面优先的本地生产力工具：
 
 保留模块：
 
-- `FlowDeck`
 - `FlowSnap`
 - `FlowHint`
 - `FlowSync`

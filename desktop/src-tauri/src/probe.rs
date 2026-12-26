@@ -460,7 +460,11 @@ pub async fn save_probe_config(payload: ProbeConfigPayload) -> Result<(), String
             .map(ProbeCredential::from)
             .collect();
         cfg.probe_tool.routes = payload.routes;
-        cfg.probe_tool.proxy = payload.proxy.clone();
+        // auto_start is owned by start/stop, not by the settings form.
+        cfg.probe_tool.proxy = ProbeProxyConfig {
+            auto_start: old_proxy.auto_start,
+            ..payload.proxy.clone()
+        };
         cfg.probe_tool.timeout_ms = payload.timeout_ms.max(1000);
         cfg.save();
     }
@@ -489,6 +493,36 @@ pub async fn save_probe_config(payload: ProbeConfigPayload) -> Result<(), String
     }
 
     Ok(())
+}
+
+/// Persist whether the relay should come back up at next app launch.
+pub fn set_proxy_auto_start(enabled: bool) -> Result<(), String> {
+    let mut cfg = GLOBAL_CONFIG.write().map_err(|e| e.to_string())?;
+    if cfg.probe_tool.proxy.auto_start != enabled {
+        cfg.probe_tool.proxy.auto_start = enabled;
+        cfg.save();
+    }
+    Ok(())
+}
+
+/// Called once at app startup: bring the relay up if the user left it running.
+pub async fn autostart_proxy_if_configured() {
+    let (enabled, auto_start) = match GLOBAL_CONFIG.read() {
+        Ok(cfg) => (cfg.probe_tool.proxy.is_enabled, cfg.probe_tool.proxy.auto_start),
+        Err(_) => return,
+    };
+    if !(enabled && auto_start) {
+        log::info!("[FlowProbe] Relay auto-start skipped (enabled={enabled}, auto_start={auto_start})");
+        return;
+    }
+    match start_proxy().await {
+        Ok(status) => log::info!(
+            "[FlowProbe] Relay auto-started on {}:{}",
+            status.listen_host,
+            status.listen_port
+        ),
+        Err(e) => log::warn!("[FlowProbe] Relay auto-start failed: {e}"),
+    }
 }
 
 pub async fn start_proxy() -> Result<ProbeProxyStatusPayload, String> {

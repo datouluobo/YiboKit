@@ -285,17 +285,12 @@ export default function FlowProbeRelay() {
     const [editingLocalToken, setEditingLocalToken] = useState(false);
     const [localTokenDraft, setLocalTokenDraft] = useState("");
 
-    const loadData = async (ensureProxy = false) => {
+    // The relay is started by the backend at app launch (proxy.auto_start);
+    // opening this page no longer starts it.
+    const loadData = async () => {
         setLoading(true);
         try {
             const probeConfig = await invoke<ProbeConfigPayload>("get_probe_config");
-            if (ensureProxy) {
-                try {
-                    await invoke("start_probe_proxy");
-                } catch {
-                    // Runtime state is surfaced through dashboard status.
-                }
-            }
             const probeDashboard = await invoke<ProbeDashboardPayload>("get_probe_dashboard");
             setConfig(probeConfig);
             setDashboard(probeDashboard);
@@ -307,7 +302,7 @@ export default function FlowProbeRelay() {
     };
 
     useEffect(() => {
-        loadData(true).catch(console.error);
+        loadData().catch(console.error);
         const timer = window.setInterval(() => {
             invoke<ProbeDashboardPayload>("get_probe_dashboard")
                 .then(setDashboard)
@@ -582,7 +577,7 @@ export default function FlowProbeRelay() {
                     <p className="flowprobe-subtitle">{t("flowprobe_relay.subtitle")}</p>
                 </div>
                 <div className="flowprobe-header-actions">
-                    <button className="flowprobe-button flowprobe-button--secondary" onClick={() => loadData(false)}>
+                    <button className="flowprobe-button flowprobe-button--secondary" onClick={() => loadData()}>
                         <RefreshCw size={15} />
                         刷新
                     </button>

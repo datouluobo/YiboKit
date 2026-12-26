@@ -72,6 +72,11 @@ pub struct ProbeProxyConfig {
     pub local_token: String,
     pub is_enabled: bool,
     pub collect_usage: bool,
+    /// Start the relay at app launch. Cleared when the user stops it, set
+    /// again when the user starts it. Defaults to true to keep the previous
+    /// behaviour (relay came up whenever the page was opened).
+    #[serde(default = "default_true")]
+    pub auto_start: bool,
 }
 
 impl Default for ProbeProxyConfig {
@@ -82,6 +87,7 @@ impl Default for ProbeProxyConfig {
             local_token: generate_probe_local_token(),
             is_enabled: true,
             collect_usage: true,
+            auto_start: true,
         }
     }
 }
