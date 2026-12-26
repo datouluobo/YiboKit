@@ -15,7 +15,7 @@ pub async fn read_clipboard_content() -> Result<serde_json::Value, String> {
                 if !text.is_empty() {
                     return Ok(serde_json::json!({
                         "type": "text",
-                        "content ": text,
+                        "content": text,
                     }));
                 }
             }
@@ -33,8 +33,8 @@ pub async fn read_clipboard_content() -> Result<serde_json::Value, String> {
                     if dyn_img.write_to(&mut buf, image::ImageFormat::Png).is_ok() {
                         let encoded = STANDARD.encode(buf.into_inner());
                         return Ok(serde_json::json!({
-                            "type": "image ",
-                            "content ": format!("data:image/png;base64,{}", encoded),
+                            "type": "image",
+                            "content": format!("data:image/png;base64,{}", encoded),
                             "width": width,
                             "height": height,
                         }));
@@ -42,7 +42,7 @@ pub async fn read_clipboard_content() -> Result<serde_json::Value, String> {
                 }
             }
         }
-        Ok(serde_json::json!({ "type": "empty " }))
+        Ok(serde_json::json!({ "type": "empty" }))
     })
     .await
     .map_err(|e| format!("Task join error: {}", e))?
@@ -74,7 +74,7 @@ pub async fn write_to_clipboard(content: String) -> Result<(), String> {
                 Err(e) => return Err(format!("Clipboard open failed: {}", e)),
             }
         }
-        Err("Clipboard write failed after retries ".into())
+        Err("Clipboard write failed after retries".into())
     })
     .await
     .map_err(|e| format!("Task join error: {}", e))?
@@ -143,7 +143,7 @@ pub async fn write_image_to_clipboard(image_base64: String) -> Result<(), String
                 Err(e) => return Err(format!("Clipboard open failed: {}", e)),
             }
         }
-        Err("Clipboard write failed after retries ".into())
+        Err("Clipboard write failed after retries".into())
     })
     .await
     .map_err(|e| format!("Task join error: {}", e))?
@@ -179,7 +179,7 @@ pub fn query_history(
     }
 
     let history_lock = yibovibe_core::cache::HISTORY_MANAGER.read().unwrap();
-    let history = history_lock.as_ref().ok_or("History not initialized ")?;
+    let history = history_lock.as_ref().ok_or("History not initialized")?;
     let entries = history.query(
         None,
         Some(offset.unwrap_or(0)),
@@ -209,7 +209,7 @@ pub fn search_history(query: String, limit: Option<u32>) -> Result<Vec<serde_jso
     }
 
     let history_lock = yibovibe_core::cache::HISTORY_MANAGER.read().unwrap();
-    let history = history_lock.as_ref().ok_or("History not initialized ")?;
+    let history = history_lock.as_ref().ok_or("History not initialized")?;
     let entries = history.search(&query, limit.unwrap_or(50))?;
     Ok(entries
         .iter()
@@ -226,28 +226,28 @@ pub fn copy_history_to_clipboard(id: i64) -> Result<(), String> {
     if let Some(flow_store) = flow_store_lock.as_ref() {
         let record = flow_store
             .get_history_record_compat(id)?
-            .ok_or(format!("Entry {} not found ", id))?;
+            .ok_or(format!("Entry {} not found", id))?;
         if record.entry.entry_type == "text" {
             let local_storage_path = record
                 .local_storage_path
                 .clone()
-                .ok_or("Local content path missing ")?;
+                .ok_or("Local content path missing")?;
             let content = std::fs::read_to_string(&local_storage_path)
                 .map_err(|e| format!("Failed to read text content: {}", e))?;
             *yibovibe_core::clipboard::LAST_TEXT.lock().unwrap() = content.clone();
             if let Ok(mut cb) = arboard::Clipboard::new() {
                 cb.set_text(content.clone()).map_err(|e| e.to_string())?;
             }
-        } else if record.entry.entry_type == "image " {
+        } else if record.entry.entry_type == "image" {
             // ... image handling
             let local_storage_path = record
                 .local_storage_path
                 .clone()
-                .ok_or("Local content path missing ")?;
+                .ok_or("Local content path missing")?;
             let data = std::fs::read(&local_storage_path)
                 .map_err(|e| format!("Failed to read image content: {}", e))?;
             if data.len() < 16 {
-                return Err("Invalid image cache data ".into());
+                return Err("Invalid image cache data".into());
             }
             let w = u64::from_le_bytes(data[0..8].try_into().unwrap()) as usize;
             let h = u64::from_le_bytes(data[8..16].try_into().unwrap()) as usize;
@@ -274,10 +274,10 @@ pub fn copy_history_to_clipboard(id: i64) -> Result<(), String> {
 
     // Legacy path
     let history_lock = yibovibe_core::cache::HISTORY_MANAGER.read().unwrap();
-    let history = history_lock.as_ref().ok_or("History not initialized ")?;
+    let history = history_lock.as_ref().ok_or("History not initialized")?;
     let entry = history
         .get_by_id(id)?
-        .ok_or(format!("Entry {} not found ", id))?;
+        .ok_or(format!("Entry {} not found", id))?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -285,7 +285,7 @@ pub fn copy_history_to_clipboard(id: i64) -> Result<(), String> {
 
     if entry.entry_type == "text" {
         let cache_lock = yibovibe_core::cache::CACHE_MANAGER.read().unwrap();
-        let cache = cache_lock.as_ref().ok_or("Cache not initialized ")?;
+        let cache = cache_lock.as_ref().ok_or("Cache not initialized")?;
         let content = cache.read_text(&entry.hash)?;
         {
             if let Ok(mut last) = yibovibe_core::clipboard::LAST_TEXT.lock() {
@@ -311,7 +311,7 @@ pub fn delete_history(ids: Vec<i64>) -> Result<u32, String> {
         return Ok(count as u32);
     }
     let history_lock = yibovibe_core::cache::HISTORY_MANAGER.read().unwrap();
-    let history = history_lock.as_ref().ok_or("History not initialized ")?;
+    let history = history_lock.as_ref().ok_or("History not initialized")?;
     history.delete_by_ids(&ids)
 }
 
@@ -326,7 +326,7 @@ pub fn clear_history() -> Result<u32, String> {
         return Ok(0);
     }
     let history_lock = yibovibe_core::cache::HISTORY_MANAGER.read().unwrap();
-    let history = history_lock.as_ref().ok_or("History not initialized ")?;
+    let history = history_lock.as_ref().ok_or("History not initialized")?;
     history.clear_all()
 }
 
@@ -340,7 +340,7 @@ pub fn toggle_history_pin(id: i64) -> Result<bool, String> {
         return flow_store.toggle_history_pin_compat(id);
     }
     let history_lock = yibovibe_core::cache::HISTORY_MANAGER.read().unwrap();
-    let history = history_lock.as_ref().ok_or("History not initialized ")?;
+    let history = history_lock.as_ref().ok_or("History not initialized")?;
     history.toggle_pin(id)
 }
 
@@ -392,25 +392,25 @@ pub fn get_history_content(id: i64) -> Result<serde_json::Value, String> {
     if let Some(flow_store) = flow_store_lock.as_ref() {
         let record = flow_store
             .get_history_record_compat(id)?
-            .ok_or(format!("Entry {} not found ", id))?;
+            .ok_or(format!("Entry {} not found", id))?;
         return crate::build_flow_object_preview(&record);
     }
 
     let cache_lock = yibovibe_core::cache::CACHE_MANAGER.read().unwrap();
-    let cache = cache_lock.as_ref().ok_or("Cache not initialized ")?;
+    let cache = cache_lock.as_ref().ok_or("Cache not initialized")?;
     let history_lock = yibovibe_core::cache::HISTORY_MANAGER.read().unwrap();
-    let history = history_lock.as_ref().ok_or("History not initialized ")?;
+    let history = history_lock.as_ref().ok_or("History not initialized")?;
     let entry = history
         .get_by_id(id)?
-        .ok_or(format!("Entry {} not found ", id))?;
+        .ok_or(format!("Entry {} not found", id))?;
 
     if entry.entry_type == "text" {
         let content = cache.read_text(&entry.hash)?;
-        Ok(serde_json::json!({"type": "text", "content ": content}))
+        Ok(serde_json::json!({"type": "text", "content": content}))
     } else {
         let data = cache.read_image(&entry.hash)?;
         if data.len() < 16 {
-            return Err("Invalid image cache data ".into());
+            return Err("Invalid image cache data".into());
         }
         let w = u64::from_le_bytes(data[0..8].try_into().unwrap()) as u32;
         let h = u64::from_le_bytes(data[8..16].try_into().unwrap()) as u32;
@@ -422,14 +422,14 @@ pub fn get_history_content(id: i64) -> Result<serde_json::Value, String> {
             if dyn_img.write_to(&mut buf, image::ImageFormat::Png).is_ok() {
                 let encoded = STANDARD.encode(buf.into_inner());
                 return Ok(serde_json::json!({
-                    "type": "image ",
-                    "content ": format!("data:image/png;base64,{}", encoded),
+                    "type": "image",
+                    "content": format!("data:image/png;base64,{}", encoded),
                     "width": w,
                     "height": h,
                 }));
             }
         }
-        Err("Failed to decode image ".into())
+        Err("Failed to decode image".into())
     }
 }
 

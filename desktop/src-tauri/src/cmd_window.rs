@@ -40,7 +40,7 @@ pub fn get_window_under_cursor() -> Result<String, String> {
             }
         }
     }
-    Err("Could not find window under cursor ".into())
+    Err("Could not find window under cursor".into())
 }
 
 #[tauri::command]
@@ -65,12 +65,12 @@ pub async fn start_app_picker(
 
             if is_click {
                 if let Ok(exe) = get_window_under_cursor() {
-                    let _ = app_handle.emit("app-picked ", Some(exe));
+                    let _ = app_handle.emit("app-picked", Some(exe));
                 }
                 break;
             }
             if is_esc {
-                let _ = app_handle.emit("app-picked ", None::<String>);
+                let _ = app_handle.emit("app-picked", None::<String>);
                 break;
             }
             sleep(Duration::from_millis(20));
@@ -106,36 +106,10 @@ pub fn diagnose_flowhint() -> Result<String, String> {
 
 #[tauri::command]
 pub fn accept_hint_candidate(index: usize) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
-    {
-        use windows::Win32::UI::Input::KeyboardAndMouse::{
-            SendInput, INPUT, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_UNICODE, VIRTUAL_KEY,
-        };
-
-        let candidate = crate::find_dictionary_candidate(index);
-        if let Some(text) = candidate {
-            // Send text via Unicode keystrokes
-            for ch in text.encode_utf16() {
-                let mut input = INPUT::default();
-                input.r#type = INPUT_KEYBOARD;
-                input.Anonymous.ki = KEYBDINPUT {
-                    wVk: VIRTUAL_KEY(0),
-                    wScan: ch,
-                    dwFlags: KEYEVENTF_UNICODE,
-                    time: 0,
-                    dwExtraInfo: 0,
-                };
-                unsafe {
-                    let _ = SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
-                }
-            }
-            Ok(())
-        } else {
-            Err("No candidate at index".to_string())
-        }
-    }
-    #[cfg(not(target_os = "windows"))]
-    Err("FlowHint windows-only feature".to_string())
+    // hook_manager owns the candidate list and performs the paste itself
+    // (suffix-only for prefix completion, full replace for snippets).
+    yibovibe_core::hook_manager::accept_hint_by_index(index);
+    Ok(())
 }
 
 #[tauri::command]

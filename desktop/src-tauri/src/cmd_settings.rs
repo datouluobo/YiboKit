@@ -77,7 +77,7 @@ pub fn set_flowsync_auto_sync_prefs(
     auto_sync_image: bool,
 ) -> Result<(), String> {
     yibovibe_core::config::set_flowsync_auto_sync_prefs(auto_sync_text, auto_sync_image)?;
-    let _ = app.emit("config-updated ", ());
+    let _ = app.emit("config-updated", ());
     Ok(())
 }
 
@@ -108,7 +108,7 @@ pub fn update_settings(
     cfg.save();
     drop(cfg);
     crate::refresh_hint_window_cfg();
-    let _ = app.emit("config-updated ", ());
+    let _ = app.emit("config-updated", ());
     Ok(())
 }
 
@@ -135,7 +135,7 @@ pub async fn change_local_password(new_password: String) -> Result<(), String> {
             cfg.local_password_hash = hash_str;
             cfg.local_kdf_salt = salt;
             cfg.save();
-            log::info!("Local offline password updated successfully ");
+            log::info!("Local offline password updated successfully");
             Ok(())
         }
         Err(e) => Err(format!("Hashing failed: {}", e)),

@@ -119,7 +119,7 @@ pub(crate) fn sanitize_stage_name(name: &str) -> String {
         .collect();
     let trimmed = cleaned.trim().trim_matches('.');
     if trimmed.is_empty() {
-        "flowsync-object ".to_string()
+        "flowsync-object".to_string()
     } else {
         trimmed.to_string()
     }
@@ -133,7 +133,7 @@ pub(crate) fn unique_path(root: &Path, preferred_name: &str) -> PathBuf {
     let stem = Path::new(preferred_name)
         .file_stem()
         .and_then(|v| v.to_str())
-        .unwrap_or("flowsync-object ");
+        .unwrap_or("flowsync-object");
     let ext = Path::new(preferred_name)
         .extension()
         .and_then(|v| v.to_str())
@@ -221,13 +221,13 @@ pub(crate) fn format_size_bytes(size_bytes: i64) -> String {
     const MB: f64 = KB * 1024.0;
     const GB: f64 = MB * 1024.0;
     if size >= GB {
-        format!("{:.2} GB ", size / GB)
+        format!("{:.2} GB", size / GB)
     } else if size >= MB {
-        format!("{:.2} MB ", size / MB)
+        format!("{:.2} MB", size / MB)
     } else if size >= KB {
-        format!("{:.2} KB ", size / KB)
+        format!("{:.2} KB", size / KB)
     } else {
-        format!("{} B ", size as i64)
+        format!("{} B", size as i64)
     }
 }
 
@@ -239,19 +239,19 @@ pub(crate) fn build_flow_object_preview(
             let path = record
                 .local_storage_path
                 .clone()
-                .ok_or("Local content path missing ")?;
+                .ok_or("Local content path missing")?;
             let content =
                 std::fs::read_to_string(&path).map_err(|e| format!("Failed to read: {}", e))?;
-            Ok(serde_json::json!({"type": "text", "content ": content}))
+            Ok(serde_json::json!({"type": "text", "content": content}))
         }
-        "image " => {
+        "image" => {
             let path = record
                 .local_storage_path
                 .clone()
-                .ok_or("Local content path missing ")?;
+                .ok_or("Local content path missing")?;
             let data = std::fs::read(&path).map_err(|e| format!("Failed to read: {}", e))?;
             if data.len() < 16 {
-                return Err("Invalid image cache data ".into());
+                return Err("Invalid image cache data".into());
             }
             let w = u64::from_le_bytes(data[0..8].try_into().unwrap()) as u32;
             let h = u64::from_le_bytes(data[8..16].try_into().unwrap()) as u32;
@@ -263,23 +263,17 @@ pub(crate) fn build_flow_object_preview(
                     .is_ok()
                 {
                     return Ok(
-                        serde_json::json!({"type": "image ", "content ": format!("data:image/png;base64,{}", STANDARD.encode(buf.into_inner())), "width": w, "height": h}),
+                        serde_json::json!({"type": "image", "content": format!("data:image/png;base64,{}", STANDARD.encode(buf.into_inner())), "width": w, "height": h}),
                     );
                 }
             }
-            Err("Failed to decode image ".into())
+            Err("Failed to decode image".into())
         }
         _ => Ok(
             serde_json::json!({"type": record.entry.entry_type, "preview": record.entry.preview}),
         ),
     }
 }
-pub(crate) fn find_dictionary_candidate(_index: usize) -> Option<String> {
-    // Candidate lookup from hook_manager state — currently returns text from internal cache
-    yibovibe_core::hook_manager::accept_hint_by_index(_index);
-    Some(" ".to_string())
-}
-
 pub(crate) fn dismiss_hint_window_internal() {
     yibovibe_core::hook_manager::dismiss_hint();
 }

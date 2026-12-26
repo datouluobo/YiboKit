@@ -249,7 +249,7 @@ pub async fn get_vault_sync_status(
 
     if server_url.is_empty() || server_url == "local" || username.is_empty() {
         return Ok(VaultSyncStatus {
-            server_url: "Local Only ".to_string(),
+            server_url: "Local Only".to_string(),
             username: "Offline".to_string(),
             local_updated_at,
             remote_updated_at: None,
@@ -355,7 +355,7 @@ pub async fn create_flowsync_entry_from_path(
             .unwrap();
         let flow_store = flow_store_lock
             .as_ref()
-            .ok_or("FlowSync store not initialized ")?;
+            .ok_or("FlowSync store not initialized")?;
         let id = flow_store.create_local_path_entry(
             std::path::Path::new(&path),
             "manual_pick",
@@ -395,7 +395,7 @@ pub fn get_flowsync_entry_transfer_state(
         .unwrap();
     let flow_store = flow_store_lock
         .as_ref()
-        .ok_or("FlowSync store not initialized ")?;
+        .ok_or("FlowSync store not initialized")?;
     flow_store.get_entry_transfer_state(entry_id)
 }
 
@@ -429,20 +429,20 @@ pub async fn download_flowsync_entry(
             .unwrap();
         let flow_store = flow_store_lock
             .as_ref()
-            .ok_or("FlowSync store not initialized ")?;
+            .ok_or("FlowSync store not initialized")?;
         let record = flow_store
             .get_history_record_compat(entry_id)?
-            .ok_or(format!("FlowSync entry {} not found ", entry_id))?;
+            .ok_or(format!("FlowSync entry {} not found", entry_id))?;
         let transfer_state = flow_store
             .get_entry_transfer_state(entry_id)?
             .ok_or(format!(
-                "FlowSync transfer state for entry {} not found ",
+                "FlowSync transfer state for entry {} not found",
                 entry_id
             ))?;
         (record, transfer_state)
     };
 
-    if !matches!(record.entry.entry_type.as_str(), "file " | "bundle") {
+    if !matches!(record.entry.entry_type.as_str(), "file" | "bundle") {
         return Err("Only file or folder entries support on-demand download".to_string());
     }
     if transfer_state.has_local_content {
