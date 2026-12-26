@@ -358,6 +358,7 @@ pub fn run() {
     if let Err(e) = yibovibe_core::cache::init_cache_and_history() {
         log::error!("Failed to initialize clipboard history: {}", e);
     }
+    yibovibe_core::key_profiles::reload();
     #[cfg(target_os = "windows")]
     yibovibe_core::hook_manager::start_global_hook();
 
@@ -609,7 +610,8 @@ pub fn run() {
             cmd_window::get_window_under_cursor,
             cmd_window::start_app_picker,
             cmd_window::diagnose_flowhint,
-            cmd_window::update_key_mappings,
+            cmd_window::get_key_profiles,
+            cmd_window::save_key_profiles,
             cmd_window::accept_hint_candidate,
             cmd_window::dismiss_hint_window,
             cmd_window::update_hint_position,

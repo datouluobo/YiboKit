@@ -12,7 +12,7 @@ pub mod flow_entry;
 pub mod flow_transfer;
 pub mod history;
 pub mod hook_manager;
-pub mod key_remap;
+pub mod key_profiles;
 pub mod local_auth;
 pub mod p2p;
 pub mod rules;

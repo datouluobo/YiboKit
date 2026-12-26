@@ -97,6 +97,14 @@ pub fn export_config(dest_path: &str) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
     }
 
+    let key_profiles_path = data_dir.join("key_profiles.json");
+    if key_profiles_path.exists() && let Ok(content) = fs::read_to_string(&key_profiles_path) {
+        zip.start_file("key_profiles.json", options)
+            .map_err(|e| e.to_string())?;
+        zip.write_all(content.as_bytes())
+            .map_err(|e| e.to_string())?;
+    }
+
     let dict_dir = data_dir.join("dictionaries");
     if dict_dir.exists() {
         zip.add_directory("dictionaries/", options)
@@ -202,6 +210,7 @@ pub fn import_config(src_path: &str) -> Result<(), String> {
     crate::config::reload();
     crate::rules::reload();
     crate::dictionary::reload();
+    crate::key_profiles::reload();
 
     info!("Configuration imported successfully from: {}", src_path);
     Ok(())

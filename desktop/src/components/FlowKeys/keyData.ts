@@ -366,18 +366,6 @@ export const KEY_CATEGORIES: KeyCategory[] = [
         ],
     },
     {
-        id: "mobile",
-        labelKey: "flowkeys.cat_mobile",
-        keys: [
-            { id: "MobileBack", label: "Back" },
-            { id: "MobileMenu", label: "Menu" },
-            { id: "MobileSearch", label: "Search" },
-            { id: "MobileHome", label: "Home" },
-            { id: "MobileRecent", label: "Recent" },
-            { id: "MobileNotification", label: "Notify" },
-        ],
-    },
-    {
         id: "mouse",
         labelKey: "flowkeys.cat_mouse",
         keys: [

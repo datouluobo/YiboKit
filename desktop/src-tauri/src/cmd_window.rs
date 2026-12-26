@@ -84,12 +84,18 @@ pub async fn start_app_picker(
     Ok(())
 }
 
+/// Persisted FlowKeys profiles; `null` when nothing was saved yet.
 #[tauri::command]
-pub fn update_key_mappings(
-    mappings: Vec<yibovibe_core::hook_manager::KeyRemapEntry>,
+pub fn get_key_profiles() -> Result<Option<yibovibe_core::key_profiles::KeyProfilesState>, String> {
+    Ok(yibovibe_core::key_profiles::load())
+}
+
+/// Persist all FlowKeys profiles + active id and apply them to the hook.
+#[tauri::command]
+pub fn save_key_profiles(
+    state: yibovibe_core::key_profiles::KeyProfilesState,
 ) -> Result<(), String> {
-    yibovibe_core::hook_manager::update_key_remap_table(mappings);
-    Ok(())
+    yibovibe_core::key_profiles::save(&state)
 }
 
 #[tauri::command]

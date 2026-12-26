@@ -130,6 +130,7 @@ pub fn save_session(username: String) {
     crate::config::reload();
     crate::dictionary::reload();
     crate::rules::reload();
+    crate::key_profiles::reload();
 }
 
 pub fn clear_session() {
@@ -148,6 +149,7 @@ pub fn clear_session() {
     crate::config::reload();
     crate::dictionary::reload();
     crate::rules::reload();
+    crate::key_profiles::reload();
 }
 
 pub fn get_users_config_path() -> PathBuf {

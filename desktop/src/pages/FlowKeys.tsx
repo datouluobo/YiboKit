@@ -22,30 +22,34 @@ function genId(prefix: string) {
     return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
-const STORAGE_KEY = "yibovibe_key_profiles";
-const ACTIVE_KEY = "yibovibe_key_active_profile";
+// Legacy storage (pre-0.9.28): profiles lived only in localStorage and were
+// pushed to the hook when this page opened. Migrated once into the backend.
+const LEGACY_STORAGE_KEY = "yibovibe_key_profiles";
+const LEGACY_ACTIVE_KEY = "yibovibe_key_active_profile";
 
-function loadProfiles(): Profile[] {
-    try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (raw) return JSON.parse(raw);
-    } catch {}
-    return [];
+const DEFAULT_PROFILES: Profile[] = [{ id: "default", name: "默认方案", active: true, mappings: [] }];
+
+interface KeyProfilesState {
+    profiles: Profile[];
+    active_profile_id: string | null;
 }
 
-function saveProfiles(profiles: Profile[]) {
+function readLegacyProfiles(): KeyProfilesState | null {
     try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(profiles));
-    } catch {}
+        const raw = localStorage.getItem(LEGACY_STORAGE_KEY);
+        if (!raw) return null;
+        const profiles = JSON.parse(raw);
+        if (!Array.isArray(profiles) || profiles.length === 0) return null;
+        return { profiles, active_profile_id: localStorage.getItem(LEGACY_ACTIVE_KEY) };
+    } catch {
+        return null;
+    }
 }
 
-function loadActiveId(): string | null {
-    return localStorage.getItem(ACTIVE_KEY);
-}
-
-function saveActiveId(id: string) {
+function clearLegacyProfiles() {
     try {
-        localStorage.setItem(ACTIVE_KEY, id);
+        localStorage.removeItem(LEGACY_STORAGE_KEY);
+        localStorage.removeItem(LEGACY_ACTIVE_KEY);
     } catch {}
 }
 
@@ -74,12 +78,9 @@ type KeyboardPickMode = "source" | "target";
 export default function FlowKeys() {
     const { t } = useTranslation();
 
-    const [profiles, setProfiles] = useState<Profile[]>(() => {
-        const saved = loadProfiles();
-        if (saved.length > 0) return saved;
-        return [{ id: "default", name: "默认方案", active: true, mappings: [] }];
-    });
-    const [activeProfileId, setActiveProfileId] = useState<string>(() => loadActiveId() || "default");
+    const [profiles, setProfiles] = useState<Profile[]>(DEFAULT_PROFILES);
+    const [activeProfileId, setActiveProfileId] = useState<string>("default");
+    const [profilesLoaded, setProfilesLoaded] = useState(false);
     const [editMapping, setEditMapping] = useState<KeyMapping | null>(null);
 
     const [sourceKey, setSourceKey] = useState("");
@@ -120,12 +121,42 @@ export default function FlowKeys() {
     const compactSelection = pageWidth < 1120;
 
     useEffect(() => {
-        saveProfiles(profiles);
-    }, [profiles]);
+        let cancelled = false;
+        (async () => {
+            try {
+                let state = await invoke<KeyProfilesState | null>("get_key_profiles");
+                if (!state) {
+                    const legacy = readLegacyProfiles();
+                    if (legacy) {
+                        await invoke("save_key_profiles", { state: legacy });
+                        state = legacy;
+                    }
+                }
+                clearLegacyProfiles();
+                if (!cancelled && state && state.profiles.length > 0) {
+                    setProfiles(state.profiles);
+                    setActiveProfileId(state.active_profile_id || state.profiles[0].id);
+                }
+            } catch (error) {
+                console.error("[FlowKeys] Failed to load key profiles:", error);
+            } finally {
+                if (!cancelled) setProfilesLoaded(true);
+            }
+        })();
+        return () => {
+            cancelled = true;
+        };
+    }, []);
 
+    // Backend persists the profiles and rebuilds the hook remap table.
     useEffect(() => {
-        saveActiveId(activeProfileId);
-    }, [activeProfileId]);
+        if (!profilesLoaded) return;
+        invoke("save_key_profiles", {
+            state: { profiles, active_profile_id: activeProfileId },
+        }).catch((error) => {
+            console.warn("[FlowKeys] Failed to save key profiles:", error);
+        });
+    }, [profiles, activeProfileId, profilesLoaded]);
 
     useEffect(() => {
         invoke("get_flow_rules").then((rules: any) => {
@@ -141,42 +172,6 @@ export default function FlowKeys() {
             console.error("Failed to toggle flowkeys feature:", error);
         }
     };
-
-    useEffect(() => {
-        const activeMappings = profiles
-            .filter((profile) => profile.active)
-            .flatMap((profile) => profile.mappings as KeyMapping[])
-            .filter((mapping) => mapping.enabled);
-
-        const expanded = activeMappings.flatMap((mapping) => {
-            const forward = {
-                source_key: mapping.source_key,
-                source_key_id: mapping.source_key_id,
-                target_key: mapping.target_key,
-                target_key_id: mapping.target_key_id,
-                target_modifiers: mapping.target_modifiers.map((modifier: string) => modifier),
-                enabled: mapping.enabled,
-            };
-
-            if (mapping.bidirectional) {
-                const reverse = {
-                    source_key: mapping.target_key,
-                    source_key_id: mapping.target_key_id,
-                    target_key: mapping.source_key,
-                    target_key_id: mapping.source_key_id,
-                    target_modifiers: [],
-                    enabled: mapping.enabled,
-                };
-                return [forward, reverse];
-            }
-
-            return [forward];
-        });
-
-        invoke("update_key_mappings", { mappings: expanded }).catch((error) => {
-            console.warn("[FlowKeys] Failed to sync mappings to backend:", error);
-        });
-    }, [profiles]);
 
     const captureKeyDown = useCallback((event: KeyboardEvent) => {
         event.preventDefault();
