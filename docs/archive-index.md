@@ -8,15 +8,6 @@ These files are kept for implementation traceability, migration history, and des
 
 这些文件用于保留实现脉络、迁移历史和设计背景，并不是当前正式对外的产品定义。
 
-## Console And Mobile Design
-
-- [mobile-console-plan-2026-05-15.md](mobile-console-plan-2026-05-15.md)
-- [mobile-console-screen-mode-design-2026-05-22.md](mobile-console-screen-mode-design-2026-05-22.md)
-- [mobile-desktop-mvp-plan-2026-05-14.md](mobile-desktop-mvp-plan-2026-05-14.md)
-- [mobile-desktop-mvp-smoke-checklist.md](mobile-desktop-mvp-smoke-checklist.md)
-- [mobile-ia-2026-05-16.md](mobile-ia-2026-05-16.md)
-- [vibe-console-terminal-embedding-checklist-2026-05-12.md](vibe-console-terminal-embedding-checklist-2026-05-12.md)
-
 ## FlowSync Design And Migration
 
 - [flow-sync-redesign.md](flow-sync-redesign.md)
@@ -47,7 +38,6 @@ These files are kept for implementation traceability, migration history, and des
 ## Security, Permissions, And Naming
 
 - [account-permission-spec.md](account-permission-spec.md)
-- [remote-control-security-baseline-2026-05-12.md](remote-control-security-baseline-2026-05-12.md)
 - [naming-conventions.md](naming-conventions.md)
 - [flow-modules-v2-mapping-2026-05-12.md](flow-modules-v2-mapping-2026-05-12.md)
 - [knowledge-harvesting-design-2026-05-12.md](knowledge-harvesting-design-2026-05-12.md)

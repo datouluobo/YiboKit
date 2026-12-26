@@ -27,7 +27,7 @@
 
 ## 1.1 与终端文档的关系
 
-- 终端嵌入补齐事项见 [vibe-console-terminal-embedding-checklist-2026-05-12.md](/F:/Download/GitHub/YiboVibe/docs/vibe-console-terminal-embedding-checklist-2026-05-12.md)
+- 终端功能已于 2026-12-26 删除，终端嵌入文档随之移除
 - 本文档关注的是“除终端嵌入外”的 v2 主线任务
 - 两份文档应并行维护，但默认先完成终端基础宿主，再推进其它主线能力
 
@@ -511,7 +511,6 @@
 
 - 产品目标以 [specs-v2.md](/F:/Download/GitHub/YiboVibe/docs/specs-v2.md) 为准
 - 架构边界以 [architecture-vibe-coding.md](/F:/Download/GitHub/YiboVibe/docs/architecture-vibe-coding.md) 为准
-- 终端嵌入补齐以 [vibe-console-terminal-embedding-checklist-2026-05-12.md](/F:/Download/GitHub/YiboVibe/docs/vibe-console-terminal-embedding-checklist-2026-05-12.md) 为准
 - 本文档负责把其它 v2 主线任务转成可执行 checklist
 
 ## 12. 后续维护方式
