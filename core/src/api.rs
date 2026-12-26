@@ -159,6 +159,19 @@ pub struct ApiClient {
     pub access_token: Option<String>,
 }
 
+/// Flatten an error and its `source()` chain so the root cause
+/// (DNS, TLS, timeout, connection refused…) is visible to the user.
+fn error_chain(e: &dyn std::error::Error) -> String {
+    let mut out = e.to_string();
+    let mut src = e.source();
+    while let Some(s) = src {
+        out.push_str(" <- ");
+        out.push_str(&s.to_string());
+        src = s.source();
+    }
+    out
+}
+
 impl ApiClient {
     pub fn new(mut base_url: String) -> Self {
         use std::time::Duration;
@@ -224,7 +237,7 @@ impl ApiClient {
             .json(&pr)
             .send()
             .await
-            .map_err(|e| format!("Login failed (URL: {}): {}", url, e))?;
+            .map_err(|e| format!("Login failed (URL: {}): {}", url, error_chain(&e)))?;
 
         let status = res.status();
         let body = res
