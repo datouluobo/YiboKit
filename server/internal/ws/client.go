@@ -7,9 +7,6 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-
-	"github.com/datouluobo/YiboVibe/server/internal/relay"
-	"github.com/datouluobo/YiboVibe/server/internal/session"
 )
 
 const (
@@ -73,20 +70,7 @@ func (c *Client) ReadPump() {
 		msg.SenderUID = c.UID
 		msg.SenderDeviceID = c.DeviceID
 
-		// Route session-signal messages through the Signal Hub path
-		if isSignalMessage(msg.Type) {
-			handleSignalMessage(c, &msg)
-		} else if isCodexFamilyType(msg.Type) {
-			// Validate codex:* / workbench:* messages before relay
-			if validateCodexMessage(&msg) {
-				c.Hub.Broadcast <- &msg
-			} else {
-				log.Printf("[WS] Dropped invalid codex family message type=%s from UID=%d Dev=%d",
-					msg.Type, c.UID, c.DeviceID)
-			}
-		} else {
-			c.Hub.Broadcast <- &msg
-		}
+		c.Hub.Broadcast <- &msg
 	}
 }
 
@@ -124,130 +108,6 @@ func (c *Client) WritePump() {
 			if err := c.Conn.WriteMessage(websocket.PingMessage, nil); err != nil {
 				return
 			}
-		}
-	}
-}
-
-// isSignalMessage checks if this WS message is a Signal Hub message
-type signalPayload struct {
-	SessionID string `json:"session_id,omitempty"`
-	State     string `json:"state,omitempty"`
-}
-
-func isSignalMessage(msgType string) bool {
-	signalTypes := map[string]bool{
-		"session:register": true,
-		"session:update":   true,
-		"session:unregister": true,
-		"host:heartbeat":   true,
-		"host:alert":       true,
-		"host:vitals":      true,
-	}
-	return signalTypes[msgType]
-}
-
-func handleSignalMessage(c *Client, msg *Message) {
-	var payload signalPayload
-	if data, ok := msg.Payload.(string); ok {
-		_ = json.Unmarshal([]byte(data), &payload)
-	} else if data, ok := msg.Payload.(map[string]interface{}); ok {
-		// Handle parsed JSON case
-		if sid, ok := data["session_id"].(string); ok {
-			payload.SessionID = sid
-		}
-		if state, ok := data["state"].(string); ok {
-			payload.State = state
-		}
-	}
-
-	switch msg.Type {
-	case "session:register", "session:update":
-		newState := session.StateRunning
-		if payload.State == "paused" {
-			newState = session.StatePaused
-		} else if payload.State == "stopped" {
-			newState = session.StateStopped
-		} else if payload.State == "crashed" {
-			newState = session.StateCrashed
-		}
-		s := &session.Session{
-			ID:          payload.SessionID,
-			OwnerUID:    c.UID,
-			OwnerDevice: c.DeviceID,
-			State:       newState,
-		}
-		// Extract additional fields from payload map
-		if data, ok := msg.Payload.(map[string]interface{}); ok {
-			if label, ok := data["label"].(string); ok {
-				s.Label = label
-			}
-			if sk, ok := data["shell_kind"].(string); ok {
-				s.ShellKind = sk
-			}
-			if cwd, ok := data["cwd"].(string); ok {
-				s.CWD = cwd
-			}
-			if sa, ok := data["started_at"].(float64); ok {
-				s.StartedAt = int64(sa)
-			}
-			if la, ok := data["last_output_at"].(float64); ok {
-				s.LastActiveAt = int64(la)
-			}
-		}
-		c.Hub.Sessions.Upsert(s)
-		log.Printf("[SignalHub] Session %s state=%s from UID=%d Dev=%d",
-			payload.SessionID, newState, c.UID, c.DeviceID)
-
-		// Broadcast session update to other WS clients (mobile)
-		select {
-		case c.Hub.Broadcast <- &Message{
-			SenderUID:      c.UID,
-			SenderDeviceID: c.DeviceID,
-			Type:           "session:list_update",
-			Payload: map[string]interface{}{
-				"action":  "upserted",
-				"session": s,
-			},
-		}:
-		default:
-		}
-
-	case "session:unregister":
-		// Capture session before deleting, so we can broadcast the removal
-		oldSess := c.Hub.Sessions.Get(payload.SessionID)
-		c.Hub.Sessions.Delete(payload.SessionID)
-		log.Printf("[SignalHub] Session %s unregistered by UID=%d", payload.SessionID, c.UID)
-
-		// Broadcast deletion to other WS clients
-		deletedPayload := map[string]interface{}{
-			"action":     "deleted",
-			"session_id": payload.SessionID,
-		}
-		if oldSess != nil {
-			deletedPayload["session"] = oldSess
-		}
-		select {
-		case c.Hub.Broadcast <- &Message{
-			SenderUID:      c.UID,
-			SenderDeviceID: c.DeviceID,
-			Type:           "session:list_update",
-			Payload:        deletedPayload,
-		}:
-		default:
-		}
-
-	case "host:heartbeat":
-		rm := relay.NewRelayMessage(relay.CmdHeartbeat, payload.SessionID, c.UID, c.DeviceID, msg.Payload)
-		select {
-		case c.Hub.Heartbeat <- rm:
-		default:
-		}
-
-	case "host:alert":
-		rm := relay.NewRelayMessage(relay.CmdAlert, payload.SessionID, c.UID, c.DeviceID, msg.Payload)
-		select {
-		case c.Hub.Alert <- rm:
-		default:
 		}
 	}
 }

@@ -4,9 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
     LayoutDashboard, Flame, ShieldCheck, Settings, LogOut, BookOpen, Keyboard, Shield, Database,
-    ArrowRightLeft, Monitor, Sparkles, Bot
+    ArrowRightLeft, Sparkles
 } from "lucide-react";
-import { IDE_WORKBENCH_NAV } from "../config/ideWorkbenches";
 
 interface NavItem {
     id: string;
@@ -19,28 +18,18 @@ interface NavItem {
 }
 
 const BASE_NAV: NavItem[] = [
-    // Group 1: Vibe Coding Console
-    { id: "console", path: "/app/console", icon: Monitor, labelKey: "nav.console", tooltipKey: "nav.tooltip_console" },
-    ...IDE_WORKBENCH_NAV.map((item) => ({
-        id: item.id,
-        path: item.path,
-        icon: Bot,
-        labelKey: item.labelKey,
-        tooltipKey: item.tooltipKey,
-    })),
-
-    // Group 2: Dashboard
+    // Group 1: Dashboard
     { id: "flowdeck", path: "/app/flowdeck", icon: LayoutDashboard, labelKey: "nav.flowdeck", tooltipKey: "nav.tooltip_flowdeck" },
     { id: "flowmind", path: "/app/flowmind", icon: Sparkles, labelKey: "nav.flowmind", tooltipKey: "nav.tooltip_flowmind" },
 
-    // Group 3: Capability Layer
+    // Group 2: Capability Layer
     { id: "flowprobe-sources", path: "/app/flowprobe-sources", icon: Database, labelKey: "nav.flowprobe_sources", tooltipKey: "nav.tooltip_flowprobe_sources" },
     { id: "flowprobe-relay", path: "/app/flowprobe-relay", icon: ArrowRightLeft, labelKey: "nav.flowprobe_relay", tooltipKey: "nav.tooltip_flowprobe_relay" },
     { id: "flowsync", path: "/app/flowsync", icon: Flame, labelKey: "nav.flowsync", tooltipKey: "nav.tooltip_flowsync" },
     { id: "flowkeys", path: "/app/flowkeys", icon: Keyboard, labelKey: "nav.flowkeys", tooltipKey: "nav.tooltip_flowkeys" },
     { id: "flowrules", path: "/app/flowrules", icon: ShieldCheck, labelKey: "nav.flowrules", tooltipKey: "nav.tooltip_flowrules" },
 
-    // Group 4: System
+    // Group 3: System
     { id: "settings", path: "/app/settings", icon: Settings, labelKey: "nav.settings", tooltipKey: "nav.tooltip_settings" },
 ];
 
@@ -126,7 +115,7 @@ export default function Layout() {
                     {navItems.map((item, idx) => {
                         const isActive = location.pathname === item.path;
                         // groupDividers 基于 BASE_NAV 末尾索引
-                        const groupDividers = [2, 9]; // before these indices
+                        const groupDividers = [7]; // before these indices
                         const showDivider = groupDividers.includes(idx);
                         return (
                             <div key={item.id}>

@@ -214,8 +214,6 @@ pub struct AppConfig {
     pub hint_window: WindowConfig,
     #[serde(default)]
     pub is_window_config_unified: bool,
-    #[serde(default = "default_terminal_shell")]
-    pub terminal_default_shell: String,
     #[serde(default)]
     pub cache: CacheConfig,
 }
@@ -234,10 +232,6 @@ fn default_empty_string() -> String {
 
 fn default_fingerprint() -> String {
     stable_device_fingerprint()
-}
-
-fn default_terminal_shell() -> String {
-    "cmd".to_string()
 }
 
 fn default_probe_timeout() -> u64 {
@@ -643,7 +637,6 @@ impl AppConfig {
             device_fingerprint: default_fingerprint(),
             hint_window: WindowConfig::default(),
             is_window_config_unified: false,
-            terminal_default_shell: default_terminal_shell(),
             cache: CacheConfig::default(),
         };
         cfg.save();

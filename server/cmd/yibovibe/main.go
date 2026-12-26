@@ -22,7 +22,7 @@ var (
 	newPass       = flag.String("new-pass", "", "New password for admin reset")
 )
 
-const serverVersion = "0.9.9"
+const serverVersion = "0.9.10"
 
 func main() {
 	flag.Parse()
@@ -116,11 +116,6 @@ func main() {
 			protectedGrp.POST("/blob", handler.UploadBlob)
 			protectedGrp.GET("/blob/:uuid", handler.DownloadBlob)
 			protectedGrp.GET("/online", handler.GetOnlineDevices)
-			protectedGrp.GET("/signal/diag", handler.GetSignalDiagnostics(hub))
-			protectedGrp.GET("/signal/sessions", handler.ListSessions(hub))
-			protectedGrp.GET("/signal/sessions/:id", handler.GetSession(hub))
-			protectedGrp.POST("/signal/sessions/:id/stop", handler.StopSession(hub))
-			protectedGrp.DELETE("/signal/sessions/:id", handler.RemoveSession(hub))
 			protectedGrp.GET("/devices", handler.ListDevices)
 			protectedGrp.GET("/staging/policy", handler.GetStagingPolicy)
 			protectedGrp.GET("/staging/preferences", handler.GetStagingPreferences)

@@ -118,13 +118,7 @@ pub async fn connect_engine(
                 .map_err(|e| format!("WebSocket connect failed: {e}"))?;
             let (clipboard_tx, clipboard_rx) = tokio::sync::mpsc::channel(8);
 
-            crate::spawn_ws_broker(
-                ws.1,
-                clipboard_tx,
-                ws.0.tx.clone(),
-                state.session_manager.clone(),
-                app.clone(),
-            );
+            crate::spawn_ws_broker(ws.1, clipboard_tx, app.clone());
 
             *state.is_connected.lock().await = true;
             *state.ws_tx.lock().await = Some(ws.0.tx.clone());
@@ -137,9 +131,6 @@ pub async fn connect_engine(
 
             // Start clipboard sync
             // clipboard_monitor::start — will be refactored in a later step
-
-            // Sync sessions to server
-            crate::sync_all_sessions_to_server_handle(&app).await;
 
             log::info!("Connection succeeded, role: {}", resp_user_role);
             return Ok(ConnectResult {
