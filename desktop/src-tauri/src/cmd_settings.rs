@@ -148,24 +148,6 @@ pub fn rename_local_account(old_username: String, new_username: String) -> Resul
 }
 
 #[tauri::command]
-pub async fn force_override_remote(_server_url: String, _username: String) -> Result<bool, String> {
-    Err("API Server does not yet support force-overriding an existing remote account. Please use the Local Offline Mode instead.".to_string())
-}
-
-#[tauri::command]
-pub async fn manual_vault_compaction(
-    _server_url: String,
-    username: String,
-) -> Result<bool, String> {
-    log::info!("Triggering manual Vault Compaction for user: {}", username);
-    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-    log::info!(
-        "Vault Compaction complete. Deleted 0 redundant delta logs, repacked 0 base segments."
-    );
-    Ok(true)
-}
-
-#[tauri::command]
 pub fn export_config(dest_path: String) -> Result<(), String> {
     log::info!("Tauri Command: export_config to {}", dest_path);
     yibovibe_core::backup::export_config(&dest_path)

@@ -75,10 +75,7 @@ export default function Settings() {
             onConfirm: async () => {
                 setSyncLoading(true);
                 try {
-                    if (action === "compact") {
-                        await invoke("manual_vault_compaction", { serverUrl, username });
-                        setAlertDialog({ isOpen: true, message: "Vault 黑盒收缩整理成功！", type: 'success' });
-                    } else if (action === "push") {
+                    if (action === "push") {
                         await invoke("resolve_sync_conflict", { action: "push_local", serverUrl, username });
                         setAlertDialog({ isOpen: true, message: "本地 Vault 成功强制覆盖云端！", type: 'success' });
                     } else if (action === "pull") {
@@ -763,14 +760,6 @@ export default function Settings() {
             {debugMode && (
             <div className="glass-panel" style={{ padding: '24px', borderRadius: 'var(--radius-lg)', marginTop: '32px' }}>
                 <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', marginBottom: '24px' }}>
-                    <button
-                        onClick={() => handleVaultAction('compact')}
-                        disabled={syncLoading}
-                        className="btn-outline"
-                        style={{ padding: '10px 16px', fontSize: '13px', display: 'flex', alignItems: 'center', gap: '6px' }}
-                    >
-                        {syncLoading ? "执行中..." : "整理碎片冗余 (Compact)"}
-                    </button>
                     <button
                         onClick={() => handleVaultAction('push')}
                         disabled={syncLoading}

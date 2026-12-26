@@ -568,18 +568,6 @@ export default function Login() {
                                         }
                                     }}>{t('login.conflict_rename')}</button>
                                 </div>
-
-                                <button className="btn-outline" style={{ color: "#E81123", borderColor: "rgba(232,17,35,0.2)" }} onClick={async () => {
-                                    try {
-                                        await invoke("force_override_remote", {
-                                            serverUrl,
-                                            username
-                                        });
-                                    } catch (e) {
-                                        setErrorMsg(formatOperationError(t, "AUTH_OVERRIDE_REMOTE_FAILED", "login.error_override_failed", { detail: String(e) }));
-                                        setShowConflictModal(false);
-                                    }
-                                }}>{t('login.conflict_override')}</button>
                             </div>
 
                             <button className="btn-ghost" style={{ marginTop: 16, width: "100%", fontSize: 13, color: "var(--color-text-muted)" }} onClick={() => setShowConflictModal(false)}>

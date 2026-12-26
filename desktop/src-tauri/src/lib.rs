@@ -692,8 +692,6 @@ pub fn run() {
             cmd_settings::set_dictionary_order,
             cmd_settings::change_local_password,
             cmd_settings::rename_local_account,
-            cmd_settings::force_override_remote,
-            cmd_settings::manual_vault_compaction,
             cmd_settings::export_config,
             cmd_settings::import_config,
             cmd_settings::get_all_dictionaries,
