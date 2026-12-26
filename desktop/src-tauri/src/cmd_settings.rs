@@ -209,9 +209,10 @@ pub fn regenerate_device_fingerprint() -> Result<String, String> {
 }
 
 #[tauri::command]
-pub fn get_desktop_build_label() -> Result<DesktopBuildLabel, String> {
+pub fn get_desktop_build_label(app: tauri::AppHandle) -> Result<DesktopBuildLabel, String> {
+    // Single source of truth: desktop/package.json (tauri.conf.json points at it).
     Ok(DesktopBuildLabel {
-        app_version: env!("CARGO_PKG_VERSION").to_string(),
+        app_version: app.package_info().version.to_string(),
         build_id: env!("YIBOVIBE_BUILD_ID").to_string(),
     })
 }

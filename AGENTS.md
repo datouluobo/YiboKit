@@ -50,7 +50,7 @@ YiboVibe 当前是桌面优先的本地生产力工具：
 4. 非必要不要扩展 AI 相关范围；当前 AI 能力只收敛在 `FlowProbe`。
 5. 删除文件或目录前，必须先向用户给出明确删除清单并获得确认；得到确认后，才可删除已确认路径。
 6. **版本管理：各端独立版本号，互不绑定。** 每次修改某一端后，该端版本号按 `R+1` 递增，写入该端对应的版本文件：
-   - **桌面端** → `desktop/package.json` 的 `"version"` 字段
+   - **桌面端** → `desktop/package.json` 的 `"version"` 字段（唯一来源：`tauri.conf.json` 指向它，界面显示的版本都从这里读；`desktop/src-tauri/Cargo.toml` 的 version 顺手同步即可）
    - **服务端** → `server/cmd/yibovibe/main.go` 的 `const serverVersion` 常量
 
    未修改的端不做任何版本变更，允许各端版本号存在差异（例如桌面端 0.10.1 时服务端仍为 0.9.9）。
