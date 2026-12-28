@@ -1,4 +1,4 @@
-# YiboVibe Public Docs
+# 拾巧 · YiboKit Public Docs
 
 This page lists the current public-facing product and deployment documents.
 

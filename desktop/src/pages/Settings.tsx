@@ -103,8 +103,8 @@ export default function Settings() {
     const handleExport = async () => {
         try {
             const destPath = await save({
-                title: "导出 YiboVibe 配置",
-                filters: [{ name: "YiboVibe Backup", extensions: ["yvb"] }]
+                title: t('settings.export_title'),
+                filters: [{ name: t('settings.backup_filter'), extensions: ["yvb"] }]
             });
             if (destPath) {
                 await invoke("export_config", { destPath });
@@ -123,9 +123,9 @@ export default function Settings() {
     const handleImport = async () => {
         try {
             const srcPath = await open({
-                title: "导入 YiboVibe 配置",
+                title: t('settings.import_title'),
                 multiple: false,
-                filters: [{ name: "YiboVibe Backup", extensions: ["yvb"] }]
+                filters: [{ name: t('settings.backup_filter'), extensions: ["yvb"] }]
             });
             if (srcPath && !Array.isArray(srcPath)) {
                 setConfirmDialog({
@@ -828,7 +828,7 @@ export default function Settings() {
                     </button>
                 </div>
                 <p style={{ marginTop: '16px', fontSize: '12px', color: 'var(--color-text-dim)', lineHeight: 1.5 }}>
-                    提示：如果您通过“直接复制配置文件夹”的方式在另一台电脑部署了 YiboVibe，可能导致两台电脑拥有相同的指纹，从而无法同时被云端识别。点击重置后，两台电脑即可在仪表盘中互相看见。
+                    提示：如果您通过“直接复制配置文件夹”的方式在另一台电脑部署了 {t('product_name')}，可能导致两台电脑拥有相同的指纹，从而无法同时被云端识别。点击重置后，两台电脑即可在仪表盘中互相看见。
                 </p>
             </div>
             )}

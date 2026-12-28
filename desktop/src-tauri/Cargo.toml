@@ -1,7 +1,7 @@
 [package]
 name = "tauri-app"
-version = "0.9.29"
-description = "YiboVibe Desktop Native"
+version = "0.9.33"
+description = "YiboKit Desktop Native"
 authors = ["YiboSoft"]
 edition = "2021"
 

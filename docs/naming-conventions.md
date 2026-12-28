@@ -1,4 +1,6 @@
-# YiboFlow 命名规范
+# 拾巧 · YiboKit 命名规范
+
+中文展示名为「拾巧 · YiboKit」，英文名与打包产品名为 `YiboKit`。现有模块保留 `Flow` 前缀。
 
 ## 页面命名规则
 

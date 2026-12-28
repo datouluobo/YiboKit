@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { Sparkles, ToggleRight, ToggleLeft, Edit, Trash2, Plus, X, Save, Eye, AlertCircle, AlertTriangle, GripVertical, ArrowUpDown, ArrowUp, ArrowDown } from "lucide-react";
+import { Search, Sparkles, ToggleRight, ToggleLeft, Edit, Trash2, Plus, X, Save, Eye, AlertCircle, AlertTriangle, GripVertical, ArrowUpDown, ArrowUp, ArrowDown } from "lucide-react";
 import { useState, useEffect } from "react";
 import { Reorder } from "framer-motion";
 import { invoke } from "@tauri-apps/api/core";
@@ -96,17 +96,26 @@ export default function FlowMind() {
         }
     };
 
-    const getSortedEntries = () => {
-        if (!editingDict || !sortField) return editingDict?.entries || [];
-        const sorted = [...editingDict.entries];
-        sorted.sort((a, b) => {
+    const [entrySearch, setEntrySearch] = useState('');
+    const [focusedEntry, setFocusedEntry] = useState<string>();
+    const query = entrySearch.trim().toLowerCase();
+    const canReorder = !isReadOnly && !query;
+    const entries = editingDict?.entries ?? [];
+    const entryIndices = new Map(entries.map((entry, index) => [entry, index]));
+    // Keep the active input mounted while its matching text is being replaced.
+    const visibleEntries = query ? entries.filter(entry =>
+        entry._id === focusedEntry ||
+        `${entry.trigger_key ?? ''}${entry.keyword ?? ''}`.toLowerCase().includes(query) ||
+        entry.content.toLowerCase().includes(query)
+    ) : [...entries];
+    if (sortField) {
+        visibleEntries.sort((a, b) => {
             const va = (a[sortField] || '').toString().toLowerCase();
             const vb = (b[sortField] || '').toString().toLowerCase();
             const cmp = va.localeCompare(vb, 'zh-CN');
             return sortDir === 'asc' ? cmp : -cmp;
         });
-        return sorted;
-    };
+    }
 
     // Custom confirm dialog for delete
     const [confirmDialog, setConfirmDialog] = useState<{ isOpen: boolean, targetId: string | null }>({ isOpen: false, targetId: null });
@@ -276,12 +285,14 @@ export default function FlowMind() {
         });
         setIsReadOnly(false);
         setSortField(null);
+        setEntrySearch('');
     };
 
     const openEditModal = (dict: SmartDictionary, readOnly: boolean) => {
         setEditingDict(makeEditableDict(dict));
         setIsReadOnly(readOnly);
         setSortField(null);
+        setEntrySearch('');
     };
 
     const handleDelete = (id: string) => {
@@ -645,11 +656,36 @@ export default function FlowMind() {
                                     </div>
                                 </div>
 
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
-                                    <h4 style={{ margin: 0, fontSize: '14px' }}>词条配置 ({editingDict.entries.length})</h4>
+                                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px' }}>
+                                    <h4 style={{ margin: 0, fontSize: '14px' }}>
+                                        {t('flowmind.entries')} ({query && `${visibleEntries.length}/`}{entries.length})
+                                    </h4>
+                                    <div style={{ position: 'relative', flex: '1 1 220px', minWidth: 0, maxWidth: '320px', marginLeft: 'auto', display: 'flex', alignItems: 'center' }}>
+                                        <Search size={15} aria-hidden style={{ position: 'absolute', left: '10px', color: 'var(--color-text-muted)', pointerEvents: 'none' }} />
+                                        <input
+                                            className="modern-input" role="searchbox"
+                                            aria-label={t('flowmind.entry_search')} placeholder={t('flowmind.entry_search')}
+                                            value={entrySearch} onChange={e => setEntrySearch(e.target.value)}
+                                            onKeyDown={e => {
+                                                if (e.key === 'Escape' && !e.nativeEvent.isComposing) setEntrySearch('');
+                                            }}
+                                            style={{ width: '100%', minWidth: 0, height: '32px', padding: '0 32px', fontSize: '12px' }}
+                                        />
+                                        {entrySearch && (
+                                            <button type="button" className="btn-ghost" aria-label={t('flowmind.clear_search')}
+                                                onClick={() => setEntrySearch('')}
+                                                style={{ position: 'absolute', right: '2px', display: 'flex', padding: '6px' }}>
+                                                <X size={15} />
+                                            </button>
+                                        )}
+                                    </div>
                                     {!isReadOnly && (
                                         <button
-                                            onClick={() => setEditingDict({ ...editingDict, entries: [{ trigger_key: '', keyword: '', content: '', _id: crypto.randomUUID() }, ...editingDict.entries] })}
+                                            onClick={() => {
+                                                setEntrySearch('');
+                                                setSortField(null);
+                                                setEditingDict({ ...editingDict, entries: [{ trigger_key: '', keyword: '', content: '', _id: crypto.randomUUID() }, ...entries] });
+                                            }}
                                             style={{ padding: '6px 14px', fontSize: '13px', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px', background: 'var(--color-primary)', color: '#fff', border: 'none', borderRadius: '8px', cursor: 'pointer' }}
                                         >
                                             <Plus size={15} /> 新增词条
@@ -658,7 +694,7 @@ export default function FlowMind() {
                                 </div>
 
                                 <div style={{ display: 'flex', gap: '8px', padding: '0 10px' }}>
-                                    {!isReadOnly && <div style={{ width: '20px', flexShrink: 0 }} />}
+                                    {canReorder && <div style={{ width: '20px', flexShrink: 0 }} />}
                                     <div style={{ width: '135px' }}>
                                         <button onClick={() => handleSort('trigger_key')} style={{ display: 'flex', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', fontSize: '12px', fontWeight: 600, color: sortField === 'trigger_key' ? 'var(--color-primary)' : 'var(--color-text-muted)', padding: '2px 0' }}>
                                             前缀
@@ -680,12 +716,18 @@ export default function FlowMind() {
                                     {!isReadOnly && <div style={{ width: '34px', flexShrink: 0 }} />}
                                 </div>
 
-                                <Reorder.Group axis="y" values={getSortedEntries()} onReorder={(newEntries) => { setSortField(null); setEditingDict({ ...editingDict, entries: newEntries }); }} style={{ display: 'flex', flexDirection: 'column', gap: '8px', listStyleType: 'none', margin: 0, padding: 0 }}>
-                                    {getSortedEntries().map((entry) => {
-                                        const realIdx = editingDict.entries.findIndex(e => e._id === entry._id);
+                                <Reorder.Group axis="y" values={visibleEntries} onReorder={newEntries => {
+                                    if (!canReorder || newEntries.length !== entries.length) return;
+                                    setSortField(null);
+                                    setEditingDict({ ...editingDict, entries: newEntries });
+                                }} style={{ display: 'flex', flexDirection: 'column', gap: '8px', listStyleType: 'none', margin: 0, padding: 0 }}>
+                                    {visibleEntries.map(entry => {
+                                        const realIdx = entryIndices.get(entry)!;
                                         return (
-                                            <Reorder.Item key={entry._id} value={entry} style={{ display: 'flex', gap: '8px', background: 'var(--color-surface-elevated)', padding: '10px', borderRadius: '8px', border: '1px solid var(--color-border)', cursor: 'default' }}>
-                                                {!isReadOnly && (
+                                            <Reorder.Item key={entry._id} value={entry} dragListener={canReorder}
+                                                onFocus={() => setFocusedEntry(entry._id)} onBlur={() => setFocusedEntry(undefined)}
+                                                style={{ display: 'flex', gap: '8px', background: 'var(--color-surface-elevated)', padding: '10px', borderRadius: '8px', border: '1px solid var(--color-border)', cursor: 'default' }}>
+                                                {canReorder && (
                                                     <div style={{ display: 'flex', alignItems: 'center', cursor: 'grab', color: 'var(--color-text-muted)', paddingRight: '4px' }}>
                                                         <GripVertical size={16} />
                                                     </div>
@@ -751,7 +793,11 @@ export default function FlowMind() {
                                             </Reorder.Item>
                                         );
                                     })}
-                                    {editingDict.entries.length === 0 && <div style={{ padding: '20px', textAlign: 'center', color: 'var(--color-text-muted)' }}>暂无条目，请点击上方按钮添加。</div>}
+                                    {visibleEntries.length === 0 && (
+                                        <li role="status" style={{ padding: '20px', textAlign: 'center', color: 'var(--color-text-muted)' }}>
+                                            {query ? t('flowmind.no_matches') : '暂无条目，请点击上方按钮添加。'}
+                                        </li>
+                                    )}
                                 </Reorder.Group>
 
                                 {debugMode && diagReport && (

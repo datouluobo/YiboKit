@@ -22,11 +22,11 @@ var (
 	newPass       = flag.String("new-pass", "", "New password for admin reset")
 )
 
-const serverVersion = "0.9.10"
+const serverVersion = "0.9.11"
 
 func main() {
 	flag.Parse()
-	log.Println("--- YiboVibe Server Start ---")
+	log.Println("--- YiboKit Server Start ---")
 
 	// Initialize Database and Redis connections
 	if err := config.InitDatabase(); err != nil {

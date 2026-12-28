@@ -105,7 +105,7 @@ export default function Layout() {
                     letterSpacing: '0.5px'
                 }}>
                     <LayoutDashboard size={20} color="var(--color-primary)" />
-                    YiboVibe
+                    {t('product_name')}
                 </div>
 
                 {/* Nav Items */}

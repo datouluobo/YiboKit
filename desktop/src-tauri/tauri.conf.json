@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "YiboVibe Desktop",
+  "productName": "YiboKit",
   "version": "../package.json",
   "identifier": "com.yibovibe.desktop",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "YiboVibe",
+        "title": "拾巧 · YiboKit",
         "width": 1440,
         "height": 900,
         "minWidth": 1100,
@@ -31,6 +31,11 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "windows": {
+      "wix": {
+        "upgradeCode": "7576463e-f437-5604-86af-064dcb7b90f3"
+      }
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

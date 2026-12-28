@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "YiboVibe Desktop Sim 2",
+  "productName": "YiboKit Sim 2",
   "version": "../package.json",
   "identifier": "com.yibovibe.desktop.sim2",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "YiboVibe Sim 2",
+        "title": "拾巧 · YiboKit Sim 2",
         "width": 1440,
         "height": 900,
         "minWidth": 1100,
@@ -31,6 +31,11 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "windows": {
+      "wix": {
+        "upgradeCode": "9a0bf907-20de-5c45-b9ca-5d33773aa92f"
+      }
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

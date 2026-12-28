@@ -75,8 +75,8 @@ docker version
 ## 4. Get The Deployment Files / 获取部署文件
 
 ```bash
-git clone https://github.com/datouluobo/YiboVibe.git
-cd YiboVibe/server
+git clone https://github.com/datouluobo/YiboKit.git
+cd YiboKit/server
 ```
 
 If you copy files manually instead of cloning the repository, keep at least:

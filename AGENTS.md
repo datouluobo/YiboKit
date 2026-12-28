@@ -2,7 +2,7 @@
 
 ## 项目定位
 
-YiboVibe 当前是桌面优先的本地生产力工具：
+拾巧 · YiboKit 当前是桌面优先的本地生产力工具：
 
 - `core/`：Rust 共享能力层
 - `desktop/`：Tauri + React 桌面端
@@ -12,7 +12,7 @@ YiboVibe 当前是桌面优先的本地生产力工具：
 
 ## 当前产品边界
 
-当前应按 [docs/specs-v2.md](/F:/Download/GitHub/YiboVibe/docs/specs-v2.md) 理解产品范围。
+当前应按 [docs/specs-v2.md](docs/specs-v2.md) 理解产品范围。
 
 保留模块：
 

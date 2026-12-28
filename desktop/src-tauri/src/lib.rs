@@ -20,8 +20,26 @@ mod cmd_window;
 
 pub use cmd_settings::{DesktopBuildLabel, SettingsPayload};
 
+#[tauri::command]
+fn set_brand_language(app: tauri::AppHandle, chinese: bool) -> tauri::Result<()> {
+    let name = if chinese { "拾巧 · YiboKit" } else { "YiboKit" };
+    if let Some(window) = app.get_webview_window("main") {
+        let suffix = if app.config().identifier == "com.yibovibe.desktop.sim2" {
+            " Sim 2"
+        } else {
+            ""
+        };
+        window.set_title(&format!("{name}{suffix}"))?;
+    }
+    if let Some(tray) = app.tray_by_id("main") {
+        tray.set_tooltip(Some(name))?;
+    }
+    Ok(())
+}
+
 const MAIN_WINDOW_DEFAULT_WIDTH: f64 = 1440.0;
 const MAIN_WINDOW_DEFAULT_HEIGHT: f64 = 900.0;
+const START_MINIMIZED_ARG: &str = "--minimized";
 
 // ── Global lazy statics ──
 lazy_static::lazy_static! {
@@ -83,10 +101,10 @@ pub(crate) async fn resolve_runtime_device_name(state: &tauri::State<'_, AppStat
     if let Ok(instance_tag) = std::env::var("YIBOFLOW_INSTANCE_TAG") {
         let trimmed = instance_tag.trim();
         if !trimmed.is_empty() {
-            return format!("YiboFlow-{trimmed}");
+            return format!("YiboKit-{trimmed}");
         }
     }
-    "YiboFlow Desktop Native".to_string()
+    "YiboKit Desktop Native".to_string()
 }
 
 pub(crate) fn resolve_runtime_device_fingerprint(base_fingerprint: &str) -> String {
@@ -169,7 +187,7 @@ pub(crate) fn normalize_main_window_size(window: &tauri::WebviewWindow) {
     let window = window.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-        if window.is_maximized().unwrap_or(false) {
+        if window.is_maximized().unwrap_or(false) || window.is_minimized().unwrap_or(false) {
             return;
         }
         let Ok(size) = window.inner_size() else {
@@ -415,6 +433,14 @@ fn spawn_ws_broker(
     })
 }
 
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // run() — Application entry point
 // ═══════════════════════════════════════════════════════════════════════════
@@ -432,6 +458,7 @@ pub fn run() {
     yibovibe_core::hook_manager::start_global_hook();
 
     let is_elevated_relaunch = std::env::args().any(|arg| arg == "--elevated-relaunch");
+    let start_minimized = std::env::args_os().any(|arg| arg == START_MINIMIZED_ARG);
     let debug_mode_enabled = yibovibe_core::config::GLOBAL_CONFIG
         .read()
         .map(|cfg| cfg.debug_mode)
@@ -450,16 +477,27 @@ pub fn run() {
     );
     let startup_monitor = clipboard_monitor.clone();
 
+    let context = tauri::generate_context!();
+    // Keep the existing Windows Run value instead of registering a second startup entry.
+    let startup_name = if context.config().identifier == "com.yibovibe.desktop.sim2" {
+        "YiboVibe Desktop Sim 2"
+    } else {
+        "YiboVibe Desktop"
+    };
     let builder = tauri::Builder::default()
         .plugin(
             tauri_plugin_window_state::Builder::new()
                 .with_denylist(&["hint"])
+                // Setup restores the geometry and controls startup visibility.
+                .skip_initial_state("main")
                 .build(),
         )
-        .plugin(tauri_plugin_autostart::init(
-            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            Some(vec!["--minimized"]),
-        ))
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .app_name(startup_name)
+                .arg(START_MINIMIZED_ARG)
+                .build(),
+        )
         .manage(AppState {
             is_connected: Mutex::new(false),
             ws_tx: Mutex::new(None),
@@ -481,10 +519,9 @@ pub fn run() {
     let builder = if allow_multi_instance {
         builder
     } else {
-        builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.set_focus();
+        builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if !args.iter().any(|arg| arg == START_MINIMIZED_ARG) {
+                show_main_window(app);
             }
         }))
     };
@@ -510,8 +547,8 @@ pub fn run() {
             let show_i = MenuItem::with_id(app, "show", "Show", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show_i, &quit_i])?;
 
-            let _tray = TrayIconBuilder::new()
-                .tooltip("YiboVibe")
+            let _tray = TrayIconBuilder::with_id("main")
+                .tooltip("拾巧 · YiboKit")
                 .icon(app.default_window_icon().unwrap().clone())
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id.as_ref() {
@@ -519,10 +556,7 @@ pub fn run() {
                         std::process::exit(0);
                     }
                     "show" => {
-                        if let Some(w) = app.get_webview_window("main") {
-                            let _ = w.show();
-                            let _ = w.set_focus();
-                        }
+                        show_main_window(app);
                     }
                     _ => {}
                 })
@@ -533,11 +567,7 @@ pub fn run() {
                         ..
                     } = event
                     {
-                        let app = tray.app_handle();
-                        if let Some(w) = app.get_webview_window("main") {
-                            let _ = w.show();
-                            let _ = w.set_focus();
-                        }
+                        show_main_window(tray.app_handle());
                     }
                 })
                 .build(app)?;
@@ -545,10 +575,13 @@ pub fn run() {
             let main_window = app.get_webview_window("main").unwrap();
             {
                 use tauri_plugin_window_state::{StateFlags, WindowExt};
-                let _ = main_window.restore_state(StateFlags::all());
+                let _ = main_window.restore_state(StateFlags::all() - StateFlags::VISIBLE);
             }
             normalize_main_window_size(&main_window);
             let _ = main_window.show();
+            if start_minimized {
+                let _ = main_window.minimize();
+            }
             let window_clone = main_window.clone();
             main_window.on_window_event(move |event| {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -663,6 +696,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            set_brand_language,
             // ── Engineering ──
             cmd_engineering::register_engine,
             cmd_engineering::connect_engine,
@@ -765,6 +799,6 @@ pub fn run() {
             cmd_admin::admin_get_flowsync_staging_policy,
             cmd_admin::admin_update_flowsync_staging_policy,
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running tauri application");
 }

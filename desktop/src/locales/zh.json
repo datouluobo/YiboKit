@@ -1,4 +1,5 @@
 {
+    "product_name": "拾巧 · YiboKit",
     "errors": {
         "with_code": "{{message}}（{{code}}）"
     },
@@ -15,13 +16,13 @@
         "tooltip_flowsync": "受端到端加密保护的剪贴板同步桥梁",
         "tooltip_flowrules": "按应用精细控制每个功能模块的生效范围",
         "tooltip_settings": "主题、语言与全局偏好配置",
-        "tooltip_flowinfo": "关于 YiboVibe 的版本与信息",
+        "tooltip_flowinfo": "关于 拾巧 · YiboKit 的版本与信息",
         "tooltip_flowkeys": "键盘按键重映射与快捷键配置",
         "admin": "管理",
         "tooltip_admin": "管理员用户管理与设备管理"
     },
     "login": {
-        "title_login": "登录 YiboVibe",
+        "title_login": "登录 拾巧 · YiboKit",
         "subtitle_login": "输入主密码解锁您的加密缩略语库。",
         "title_register": "初始化新身份",
         "subtitle_register": "创建一个受零知识证明保护的新账户。",
@@ -81,6 +82,9 @@
         "proto_http": "HTTP (明文通道)"
     },
     "settings": {
+        "export_title": "导出 拾巧 · YiboKit 配置",
+        "import_title": "导入 拾巧 · YiboKit 配置",
+        "backup_filter": "拾巧 · YiboKit 备份",
         "title": "设置 · Settings",
         "subtitle": "核心配置与交互偏好。",
         "engine_title": "缩略语输入引擎",
@@ -316,6 +320,10 @@
         "tab_relay": "本地转发"
     },
     "flowmind": {
+        "entries": "词条配置",
+        "entry_search": "搜索前缀、缩写或内容",
+        "clear_search": "清空搜索",
+        "no_matches": "当前词库中没有匹配的词条",
         "title": "灵思 · FlowMind",
         "subtitle": "缩略语：输入关键词即刻展开为完整文本；补全：基于词库提供输入候选",
         "flowsnap_label": "缩略语",
@@ -331,7 +339,7 @@
     },
     "flowinfo": {
         "title": "关于 · FlowInfo",
-        "subtitle": "关于 YiboVibe 的一切",
+        "subtitle": "关于 拾巧 · YiboKit 的一切",
         "hero_desc": "跨设备加密剪贴板同步与智能输入增强平台",
         "feat_e2ee": "端到端加密",
         "feat_speed": "快速同步",
@@ -340,7 +348,8 @@
         "links_title": "相关链接",
         "link_docs": "文档中心",
         "link_feedback": "问题反馈",
-        "made_with": "Crafted with",
+        "team": "拾巧 · YiboKit 团队",
+        "made_with": "用心制作",
         "copyright": "All rights reserved."
     },
     "flowkeys": {

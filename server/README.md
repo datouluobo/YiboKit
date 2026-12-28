@@ -1,8 +1,8 @@
-# YiboVibe Server Deployment Guide
+# YiboKit Server Deployment Guide
 
-This directory contains the public deployment files for the YiboVibe server stack.
+This directory contains the public deployment files for the YiboKit server stack.
 
-本目录提供 YiboVibe 服务端部署所需的公开文件。
+本目录提供拾巧 · YiboKit 服务端部署所需的公开文件。
 
 ## Scope
 

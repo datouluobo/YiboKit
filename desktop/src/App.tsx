@@ -2,6 +2,7 @@ import { useEffect, useState, useRef, useCallback, Suspense, lazy } from "react"
 import { HashRouter as Router, Routes, Route, Navigate } from "react-router-dom";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
+import { useTranslation } from "react-i18next";
 import Login from "./pages/Login";
 import Layout from "./components/Layout";
 
@@ -33,6 +34,17 @@ function PageFallback() {
 }
 
 function App() {
+  const { t, i18n } = useTranslation();
+  const productName = t('product_name');
+  const chinese = i18n.resolvedLanguage === 'zh';
+
+  useEffect(() => {
+    document.title = productName;
+    if (appWindow) {
+      invoke('set_brand_language', { chinese }).catch(console.error);
+    }
+  }, [productName, chinese]);
+
   const [isMaximized, setIsMaximized] = useState(false);
   const [desktopBuildLabel, setDesktopBuildLabel] = useState("");
   const lastClickRef = useRef({ time: 0, x: 0, y: 0 });
@@ -91,7 +103,7 @@ function App() {
           onMouseDown={handleTitlebarMouseDown}
         >
           <span className="titlebar-title">
-            YiboVibe{desktopBuildLabel ? ` ${desktopBuildLabel}` : ""}
+            {productName}{desktopBuildLabel ? ` ${desktopBuildLabel}` : ""}
           </span>
           <div className="titlebar-controls">
             <button

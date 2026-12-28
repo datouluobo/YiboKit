@@ -11,6 +11,6 @@
 
     # 兜底处理 (防止误访问其他路径)
     handle {
-        respond "YiboVibe Sync Gateway is Active" 200
+        respond "YiboKit Sync Gateway is Active" 200
     }
 }
