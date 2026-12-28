@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
-    LayoutDashboard, Flame, ShieldCheck, Settings, Cloud, BookOpen, Keyboard, Shield, Database,
+    Flame, ShieldCheck, Settings, Cloud, BookOpen, Keyboard, Shield, Database,
     Sparkles
 } from "lucide-react";
 
@@ -118,7 +118,7 @@ export default function Layout() {
                     display: 'flex', alignItems: 'center', gap: '10px',
                     letterSpacing: '0.5px'
                 }}>
-                    <LayoutDashboard size={20} color="var(--color-primary)" />
+                    <img src="/yibokit.png" width={20} height={20} alt="" />
                     {t('product_name')}
                 </div>
 
