@@ -435,12 +435,10 @@ pub fn get_history_content(id: i64) -> Result<serde_json::Value, String> {
 
 #[tauri::command]
 pub async fn pull_today_history(state: tauri::State<'_, AppState>) -> Result<u32, String> {
-    let ws_tx_lock = state.ws_tx.lock().await;
-    let tx = ws_tx_lock
-        .as_ref()
-        .ok_or("Not connected to any device. Please connect first.")?
-        .clone();
-    drop(ws_tx_lock);
+    let tx = state
+        .ws_sender()
+        .await
+        .ok_or("Not connected to any device. Please connect first.")?;
 
     let request = yibovibe_core::ws::WsMessage {
         sender_uid: 0,

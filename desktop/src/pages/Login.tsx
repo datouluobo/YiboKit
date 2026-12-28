@@ -1,583 +1,268 @@
-import { useState, useRef, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
-import { Lock, User, Server, ChevronDown } from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
-import { invoke } from "@tauri-apps/api/core";
-import { useTranslation } from "react-i18next";
-import { formatOperationError, resolveAuthError } from "../utils/errorDisplay";
+import { useEffect, useState, type FormEvent } from 'react';
+import { useOutletContext } from 'react-router-dom';
+import { invoke } from '@tauri-apps/api/core';
+import { useTranslation } from 'react-i18next';
+import type { SessionContext } from '../components/Layout';
+import { resolveAuthError } from '../utils/errorDisplay';
+
+export interface NasSession {
+    authenticated: boolean;
+    connected: boolean;
+    role: string;
+    username: string;
+    server_url: string;
+}
+
+const read = (key: string) => localStorage.getItem(`yibovibe_${key}`) || '';
+const store = (key: string, value: string) => {
+    if (value) localStorage.setItem(`yibovibe_${key}`, value);
+    else localStorage.removeItem(`yibovibe_${key}`);
+};
+const clean = (url: string) => url.trim().replace(/\/+$/, '');
+// Legacy consumers may reconnect using these two keys. Expose only a live
+// account here, never the last sign-in form or a failed startup attempt.
+export function publishSession(session: NasSession | null) {
+    const active = session?.authenticated && !addressError(session.server_url);
+    store('server_url', active ? session.server_url : '');
+    store('username', active ? session.username : '');
+}
+
+const notify = () => window.dispatchEvent(new Event('yibokit-session-changed'));
+
+// Never upgrade and replay a credential against a different origin. Only
+// literal private addresses, loopback and mDNS can opt into LAN HTTP.
+export function addressError(value: string) {
+    if (!/^https?:\/\//i.test(value) || /[\s\\|?#]/.test(value)) return 'nas.invalid';
+    try {
+        const url = new URL(value);
+        if (url.username || url.password) return 'nas.invalid';
+        if (url.protocol === 'https:') return '';
+        const host = url.hostname;
+        if (host === 'localhost' || host.endsWith('.local') || host === '[::1]' || /^\[(?:f[cd][\da-f]{2}|fe[89ab][\da-f]):/.test(host)) return '';
+        if (/^\d+\.\d+\.\d+\.\d+$/.test(host) && /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(host)) return '';
+        return 'nas.https';
+    } catch {
+        return 'nas.invalid';
+    }
+}
+
+function historyUrls() {
+    try {
+        const list: unknown = JSON.parse(read('server_url_history'));
+        if (Array.isArray(list)) return list.filter((v): v is string => typeof v === 'string' && !addressError(v)).map(clean);
+    } catch { /* Ignore corrupt history. */ }
+    return [];
+}
+
+let startup: Promise<boolean> | undefined;
+export function startNas() {
+    return startup ??= restore().catch(() => true);
+}
+
+async function restore() {
+    const serverUrl = clean(read('nas_url') || read('server_url'));
+    const username = read('nas_url') ? read('nas_user') : read('username').trim();
+    publishSession(null);
+    const auto = read('auto_login') === 'true';
+    store('server_url_history', JSON.stringify([...new Set(historyUrls())].slice(0, 5)));
+    store('user_role', '');
+    if (addressError(serverUrl) || !username) {
+        store('nas_url', '');
+        store('nas_user', '');
+        store('auto_login', '');
+        store('saved_pwd', '');
+        return auto;
+    }
+    store('nas_url', serverUrl);
+    store('nas_user', username);
+    const identity = { serverUrl, username };
+    const legacy = read('saved_pwd');
+    if (legacy) {
+        try {
+            await invoke('save_credential', { ...identity, password: atob(legacy) });
+            store('saved_pwd', '');
+        } catch { /* Never use the legacy value to connect. */ }
+    }
+    if (!auto) return false;
+    const session = await invoke<NasSession>('get_nas_session');
+    if (session.authenticated) return false;
+    if (!await invoke<boolean>('has_saved_credential', identity)) return true;
+    const result = await invoke<{ success: boolean }>('connect_engine', {
+        ...identity, password: null, deviceName: read('device_name') || 'Sim-PC-1', remember: true,
+    });
+    if (!result.success) return true;
+    store('connected_at', new Date().toISOString());
+    notify();
+    return false;
+}
 
 export default function Login() {
-    const navigate = useNavigate();
     const { t } = useTranslation();
-    const [desktopBuildLabel, setDesktopBuildLabel] = useState("");
-    const [serverUrl, setServerUrl] = useState(() => {
-        const hist = localStorage.getItem('yibovibe_server_url_history');
-        if (hist) {
-            try {
-                const parsed = JSON.parse(hist);
-                if (parsed.length > 0) return parsed[0];
-            } catch { }
-        }
-        return localStorage.getItem('yibovibe_server_url') || "http://127.0.0.1:8080";
-    });
-
-    // History dropdown state
-    const [urlHistory, setUrlHistory] = useState<string[]>(() => {
-        const hist = localStorage.getItem('yibovibe_server_url_history');
-        if (hist) {
-            try { return JSON.parse(hist); } catch { }
-        }
-        return ["http://127.0.0.1:8080"];
-    });
-    const [showHistory, setShowHistory] = useState(false);
-    const historyRef = useRef<HTMLDivElement>(null);
+    const { session, pending, setPending, autoFailed } = useOutletContext<SessionContext>();
+    const [urls, setUrls] = useState(historyUrls);
+    const [address, setAddress] = useState(() => read('nas_url') || read('server_url') || urls[0] || '');
+    const [user, setUser] = useState(() => read('nas_user') || read('username'));
+    const [device, setDevice] = useState(() => read('device_name') || 'Sim-PC-1');
+    const [password, setPassword] = useState('');
+    const [hint, setHint] = useState('');
+    const [register, setRegister] = useState(false);
+    const [remember, setRemember] = useState<boolean>();
+    const [auto, setAuto] = useState(() => read('auto_login') === 'true');
+    const [saved, setSaved] = useState(false);
+    const [error, setError] = useState('');
+    const [message, setMessage] = useState('');
+    const [conflict, setConflict] = useState(false);
+    const [rename, setRename] = useState('');
+    const serverUrl = clean(address);
+    const username = user.trim();
+    const invalid = addressError(serverUrl);
+    const keep = remember ?? (saved || auto);
+    const signedIn = !!session?.authenticated;
 
     useEffect(() => {
-        const handleClickOutside = (event: MouseEvent) => {
-            if (historyRef.current && !historyRef.current.contains(event.target as Node)) {
-                setShowHistory(false);
-            }
-        };
-        document.addEventListener("mousedown", handleClickOutside);
-        return () => document.removeEventListener("mousedown", handleClickOutside);
-    }, []);
+        if (register || pending || signedIn || invalid || !username) return;
+        let active = true;
+        const timer = setTimeout(async () => {
+            const exists = await invoke<boolean>('has_saved_credential', { serverUrl, username }).catch(() => false);
+            if (active) setSaved(exists);
+        }, 150);
+        return () => { active = false; clearTimeout(timer); };
+    }, [address, user, register, pending, signedIn, invalid, username, serverUrl]);
 
-    useEffect(() => {
-        invoke<{ app_version: string }>("get_desktop_build_label")
-            .then((info) => {
-                setDesktopBuildLabel(`v${info.app_version}`);
-            })
-            .catch(() => {
-                setDesktopBuildLabel("");
-            });
-    }, []);
+    function resetIdentity() {
+        setPassword('');
+        setHint('');
+        setSaved(false);
+        setRemember(undefined);
+        setAuto(false);
+        setConflict(false);
+        setRename('');
+        setError('');
+        setMessage('');
+    }
 
-    const [username, setUsername] = useState(() => localStorage.getItem('yibovibe_username') || "admin");
-    const [rememberPwd, setRememberPwd] = useState(() => localStorage.getItem('yibovibe_remember_pwd') === 'true');
-    const [autoLogin, setAutoLogin] = useState(() => localStorage.getItem('yibovibe_auto_login') === 'true');
-    // Saved password lives in Windows Credential Manager (backend). The
-    // field stays empty; hasSavedPwd lets the user log in without typing.
-    const [password, setPassword] = useState("");
-    const [hasSavedPwd, setHasSavedPwd] = useState(false);
-    const [savedPwdChecked, setSavedPwdChecked] = useState(false);
-    const [deviceName, setDeviceName] = useState(() => localStorage.getItem('yibovibe_device_name') || "Sim-PC-1");
-    const [passwordHint, setPasswordHint] = useState("");
-    const [loginHint, setLoginHint] = useState<{ attempts: number; hint: string } | null>(null);
-    const [loading, setLoading] = useState(false);
-    const [errorMsg, setErrorMsg] = useState("");
-    const [isRegistering, setIsRegistering] = useState(false);
-    const [successMsg, setSuccessMsg] = useState("");
-    const [showConflictModal, setShowConflictModal] = useState(false);
-    const [renameValue, setRenameValue] = useState("");
-
-    // One-time migration of the legacy base64 password from localStorage into
-    // the credential store, then check whether a saved password exists.
-    useEffect(() => {
-        let cancelled = false;
-        (async () => {
-            const legacy = localStorage.getItem('yibovibe_saved_pwd');
-            const legacyUrl = localStorage.getItem('yibovibe_server_url') || serverUrl;
-            const legacyUser = localStorage.getItem('yibovibe_username') || username;
-            if (legacy) {
-                try {
-                    await invoke("save_credential", { serverUrl: legacyUrl, username: legacyUser, password: atob(legacy) });
-                    localStorage.removeItem('yibovibe_saved_pwd');
-                } catch (e) {
-                    console.warn("Failed to migrate saved password:", e);
-                }
-            }
-            try {
-                const has = await invoke<boolean>("has_saved_credential", { serverUrl, username });
-                if (!cancelled) setHasSavedPwd(has && localStorage.getItem('yibovibe_remember_pwd') === 'true');
-            } catch {
-                if (!cancelled) setHasSavedPwd(false);
-            } finally {
-                if (!cancelled) setSavedPwdChecked(true);
-            }
-        })();
-        return () => { cancelled = true; };
-    }, []); // Only run once on mount
-
-    // Re-check when the user edits server/account (saved per server+user).
-    useEffect(() => {
-        if (!savedPwdChecked) return;
-        const timer = setTimeout(() => {
-            invoke<boolean>("has_saved_credential", { serverUrl, username })
-                .then((has) => setHasSavedPwd(has && localStorage.getItem('yibovibe_remember_pwd') === 'true'))
-                .catch(() => setHasSavedPwd(false));
-        }, 300);
-        return () => clearTimeout(timer);
-    }, [serverUrl, username]);
-
-    useEffect(() => {
-        // Auto-login on mount if enabled (uses the saved credential)
-        if (!savedPwdChecked) return;
-        const shouldAuto = localStorage.getItem('yibovibe_auto_login') === 'true';
-        if (shouldAuto && username && hasSavedPwd && !isRegistering) {
-            const timer = setTimeout(() => {
-                const fakeEvent = { preventDefault: () => { } } as React.FormEvent;
-                handleAuth(fakeEvent);
-            }, 300);
-            return () => clearTimeout(timer);
-        }
-    }, [savedPwdChecked]); // Once, after the saved-credential check
-
-    const updateHistory = (url: string) => {
-        const updated = [url, ...urlHistory.filter(h => h !== url)].slice(0, 5);
-        setUrlHistory(updated);
-        localStorage.setItem('yibovibe_server_url_history', JSON.stringify(updated));
-    };
-
-    const handleAuth = async (e: React.FormEvent) => {
-        e.preventDefault();
-
-        if (isRegistering) {
-            if (username.trim().length < 3) {
-                setErrorMsg(resolveAuthError("username must be at least 3", true, t));
-                return;
-            }
-            if (password.length < 8) {
-                setErrorMsg(resolveAuthError("password must be at least 8", true, t));
-                return;
-            }
-        }
-
-        setLoading(true);
-        setErrorMsg("");
-        setSuccessMsg("");
-        setLoginHint(null);
-
+    async function logout() {
+        setPending(true);
+        setError('');
         try {
-            if (isRegistering) {
-                const result: boolean = await invoke("register_engine", {
-                    serverUrl,
-                    username,
-                    password,
-                    passwordHint: passwordHint || "",
-                });
+            if (!await invoke<boolean>('logout_engine')) throw new Error();
+            for (const key of ['auto_login', 'connected_at', 'user_role', 'server_url', 'username', 'remember_pwd', 'saved_pwd']) store(key, '');
+            resetIdentity();
+            notify();
+        } catch { setError(t('nas.logoutFailed')); }
+        finally { setPending(false); }
+    }
 
-                if (result) {
-                    setSuccessMsg(t("login.register_success"));
-                    setIsRegistering(false); // Switch to login view
-                } else {
-                    setErrorMsg(formatOperationError(t, "AUTH_REGISTER_FAILED", "login.error_register_failed"));
-                }
-            } else {
-                // Empty password -> backend uses the saved credential.
-                const result: { success: boolean; role: string } = await invoke("connect_engine", {
-                    serverUrl,
-                    username,
-                    password: password || null,
-                    deviceName,
-                    remember: rememberPwd,
-                });
-
-                if (result.success) {
-                    localStorage.setItem('yibovibe_server_url', serverUrl);
-                    localStorage.setItem('yibovibe_username', username);
-                    localStorage.setItem('yibovibe_device_name', deviceName);
-                    localStorage.setItem('yibovibe_connected_at', new Date().toISOString());
-                    localStorage.setItem('yibovibe_user_role', result.role);
-                    if (rememberPwd) {
-                        localStorage.setItem('yibovibe_remember_pwd', 'true');
-                        if (autoLogin) {
-                            localStorage.setItem('yibovibe_auto_login', 'true');
-                        } else {
-                            localStorage.removeItem('yibovibe_auto_login');
-                        }
-                    } else {
-                        localStorage.removeItem('yibovibe_remember_pwd');
-                        localStorage.removeItem('yibovibe_auto_login');
-                    }
-                    updateHistory(serverUrl);
-                    navigate("/app");
-                } else {
-                    setErrorMsg(formatOperationError(t, "AUTH_LOGIN_FAILED", "login.error_auth_failed"));
-                }
+    async function submit(event: FormEvent) {
+        event.preventDefault();
+        if (pending || signedIn) return;
+        if (invalid) return setError(t(invalid));
+        if (!username || (!register && !device.trim())) return setError(t('nas.required'));
+        if (register && username.length < 3) return setError(t('login.error_register_username_too_short'));
+        if (register && password.length < 8) return setError(t('login.error_register_password_too_short'));
+        setPending(true);
+        setError('');
+        setMessage('');
+        const identity = { serverUrl, username };
+        try {
+            if (register) {
+                const ok = await invoke<boolean>('register_engine', { ...identity, password, passwordHint: hint });
+                if (!ok) return setError(t('login.error_register_failed'));
+                resetIdentity();
+                setRegister(false);
+                setMessage(t('login.register_success'));
+                return;
             }
-        } catch (error) {
-            const errStr = String(error);
-            if (!isRegistering && errStr.includes("NO_SAVED_CREDENTIAL")) {
-                setHasSavedPwd(false);
-                setErrorMsg(t("login.error_password_required"));
-            } else if (!isRegistering && errStr.includes("LOGIN_HINT:")) {
-                try {
-                    const parts = errStr.split("LOGIN_HINT:")[1].split(":");
-                    const attempts = parseInt(parts[0], 10);
-                    const hint = parts.slice(1).join(":");
-                    setLoginHint({ attempts, hint });
-                    setErrorMsg(formatOperationError(t, "AUTH_INVALID_CREDENTIALS", "login.error_login_invalid_credentials"));
-                } catch {
-                    setErrorMsg(resolveAuthError(errStr, isRegistering, t));
-                }
-            } else if (!isRegistering && errStr.includes("ACCOUNT_DISABLED")) {
-                setLoginHint(null);
-                setErrorMsg(t("login.error_account_disabled"));
-            } else if (isRegistering && (errStr.includes("err") || errStr.toLowerCase().includes("exist") || errStr.includes("409"))) {
-                setShowConflictModal(true);
-            } else {
-                setErrorMsg(resolveAuthError(errStr, isRegistering, t));
+            // Recheck on submit, including when the debounced lookup hasn't finished.
+            const exists = !password && await invoke<boolean>('has_saved_credential', identity);
+            if (!password && !exists) {
+                setSaved(false);
+                return setError(t('login.error_password_required'));
             }
-        } finally {
-            setLoading(false);
-        }
-    };
+            const rememberPassword = remember ?? (keep || exists);
+            const result = await invoke<{ success: boolean }>('connect_engine', {
+                ...identity, password: password || null, deviceName: device.trim(), remember: rememberPassword,
+            });
+            if (!result.success) return setError(t('login.error_auth_failed'));
+            const history = [...new Set([serverUrl, ...urls])].slice(0, 5);
+            setUrls(history);
+            store('server_url_history', JSON.stringify(history));
+            store('saved_pwd', '');
+            store('nas_url', serverUrl);
+            store('nas_user', username);
+            store('device_name', device.trim());
+            store('connected_at', new Date().toISOString());
+            store('remember_pwd', rememberPassword ? 'true' : '');
+            store('auto_login', keep && auto ? 'true' : '');
+            resetIdentity();
+            notify();
+        } catch (e) {
+            const raw = String(e);
+            const match = raw.match(/LOGIN_HINT:(\d+):(.*)/);
+            if (/NO_SAVED_CREDENTIAL/.test(raw)) {
+                setSaved(false);
+                setError(t('login.error_password_required'));
+            } else if (match) {
+                setError(`${t('login.failed_attempts', { count: Number(match[1]) })} · ${t('login.password_hint_label')}${match[2]}`);
+            } else if (/ACCOUNT_DISABLED|账户已禁用/.test(raw)) setError(t('login.error_account_disabled'));
+            else if (/plain HTTP|HTTPS port|HTTPS_REQUIRED|该端口需要/i.test(raw)) setError(t('nas.https'));
+            else if (/<html|<!doctype|Network Error:.*NAS/i.test(raw)) setError(t('login.error_server_unreachable'));
+            else if (/密码错误/.test(raw)) setError(t('login.error_login_invalid_credentials'));
+            else {
+                setConflict(register && /already exists|already taken|409|已存在/i.test(raw));
+                setError(resolveAuthError(raw, register, t));
+            }
+        } finally { setPending(false); }
+    }
 
-    return (
-        <div className="auth-page">
-            <motion.div
-                className="glass-panel auth-card"
-                initial={{ opacity: 0, y: 30 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.5, ease: "easeOut" }}
-            >
-                <div className="auth-header">
-                    <motion.div
-                        className="auth-logo"
-                        whileHover={{ scale: 1.05 }}
-                        whileTap={{ scale: 0.95 }}
-                    >
-                        <Lock size={26} strokeWidth={2.5} />
-                    </motion.div>
-                    <h1 className="auth-title">{isRegistering ? t('login.title_register') : t('login.title_login')}</h1>
-                    <p className="auth-subtitle">{isRegistering ? t('login.subtitle_register') : t('login.subtitle_login')}</p>
-                    {desktopBuildLabel && (
-                        <div style={{
-                            marginTop: "10px",
-                            display: "inline-flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            padding: "5px 14px",
-                            borderRadius: "999px",
-                            border: "1px solid var(--color-glass-border)",
-                            background: "var(--color-surface-elevated)",
-                            color: "var(--color-text-muted)",
-                            fontSize: "12px",
-                            fontWeight: 600,
-                            letterSpacing: "0.2px"
-                        }}>
-                            {desktopBuildLabel}
-                        </div>
-                    )}
-                </div>
+    async function renameAccount() {
+        setPending(true);
+        try {
+            if (!await invoke<boolean>('rename_local_account', { oldUsername: username, newUsername: rename.trim() })) throw new Error();
+            setUser(rename.trim());
+            resetIdentity();
+            setMessage(t('login.rename_success'));
+        } catch (e) { setError(t('login.error_rename_failed', { detail: String(e) })); }
+        finally { setPending(false); }
+    }
 
-                <form className="auth-form" onSubmit={handleAuth}>
-                    {errorMsg && (
-                        <div style={{ color: "#E81123", fontSize: 13, textAlign: "center", background: "rgba(232,17,35,0.1)", padding: "8px", borderRadius: "8px" }}>
-                            {errorMsg}
-                        </div>
-                    )}
-                    {successMsg && (
-                        <div style={{ color: "#30d158", fontSize: 13, textAlign: "center", background: "rgba(48, 209, 88, 0.1)", padding: "8px", borderRadius: "8px" }}>
-                            {successMsg}
-                        </div>
-                    )}
-
-                    <div className="input-group">
-                        <label htmlFor="serverUrl">{t('login.server_url')}</label>
-                        <div style={{ position: "relative" }} ref={historyRef}>
-                            <Server size={18} style={{ position: "absolute", left: 14, top: 12, color: "#8E8E93", zIndex: 2 }} />
-                            <input
-                                id="serverUrl"
-                                type="text"
-                                className="modern-input"
-                                style={{ paddingLeft: 40, paddingRight: 40 }}
-                                placeholder="e.g. http://127.0.0.1:8080"
-                                value={serverUrl === 'local' ? t('login.local_mode_label') : serverUrl}
-                                onChange={(e) => {
-                                    if (e.target.value !== t('login.local_mode_label')) {
-                                        setServerUrl(e.target.value);
-                                    }
-                                }}
-                                onFocus={() => setShowHistory(true)}
-                                required
-                            />
-
-                            <div
-                                style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: 40, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: "pointer", color: "#8E8E93" }}
-                                onClick={() => setShowHistory(!showHistory)}
-                            >
-                                <ChevronDown size={18} style={{ transform: showHistory ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.2s' }} />
-                            </div>
-
-                            <AnimatePresence>
-                                {showHistory && (
-                                    <motion.div
-                                        initial={{ opacity: 0, y: -5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -5 }}
-                                        style={{
-                                            position: "absolute",
-                                            top: "100%",
-                                            left: 0,
-                                            right: 0,
-                                            background: "var(--color-surface-elevated)",
-                                            border: "1px solid var(--color-glass-border)",
-                                            borderRadius: "8px",
-                                            marginTop: "4px",
-                                            zIndex: 10,
-                                            boxShadow: "var(--shadow-glass)",
-                                            overflow: "hidden"
-                                        }}>
-                                        <div
-                                            style={{
-                                                padding: "12px 14px",
-                                                cursor: "pointer",
-                                                color: "var(--color-text-main)",
-                                                borderBottom: "1px solid var(--color-glass-border)",
-                                                fontSize: "13px",
-                                                display: "flex",
-                                                alignItems: "center",
-                                                gap: "8px",
-                                                fontWeight: 500
-                                            }}
-                                            onMouseEnter={(e) => Object.assign(e.currentTarget.style, { background: "var(--color-glass-bg)" })}
-                                            onMouseLeave={(e) => Object.assign(e.currentTarget.style, { background: "transparent" })}
-                                            onMouseDown={(e) => e.preventDefault()}
-                                            onClick={() => {
-                                                setServerUrl('local');
-                                                setShowHistory(false);
-                                            }}
-                                        >
-                                            <div style={{ width: 8, height: 8, borderRadius: "50%", background: "#30d158" }}></div>
-                                            {t('login.local_mode_label')}
-                                        </div>
-                                        {urlHistory.filter(h => h !== 'local').map(histUrl => (
-                                            <div
-                                                key={histUrl}
-                                                style={{
-                                                    padding: "12px 14px",
-                                                    cursor: "pointer",
-                                                    color: "var(--color-text-main)",
-                                                    borderBottom: "1px solid var(--color-glass-border)",
-                                                    fontSize: "13px",
-                                                    display: "flex",
-                                                    alignItems: "center",
-                                                    gap: "8px"
-                                                }}
-                                                onMouseEnter={(e) => Object.assign(e.currentTarget.style, { background: "var(--color-glass-bg)" })}
-                                                onMouseLeave={(e) => Object.assign(e.currentTarget.style, { background: "transparent" })}
-                                                onMouseDown={(e) => e.preventDefault()}
-                                                onClick={() => {
-                                                    setServerUrl(histUrl);
-                                                    setShowHistory(false);
-                                                }}
-                                            >
-                                                <Server size={14} style={{ color: "var(--color-primary)" }} />
-                                                {histUrl}
-                                            </div>
-                                        ))}
-                                    </motion.div>
-                                )}
-                            </AnimatePresence>
-                        </div>
-                    </div>
-
-                    <div className="input-group">
-                        <label htmlFor="username">{t('login.username')}</label>
-                        <div style={{ position: "relative" }}>
-                            <User size={18} style={{ position: "absolute", left: 14, top: 12, color: "#8E8E93" }} />
-                            <input
-                                id="username"
-                                type="text"
-                                className="modern-input"
-                                style={{ paddingLeft: 40 }}
-                                placeholder={t('login.placeholder_username')}
-                                value={username}
-                                onChange={(e) => setUsername(e.target.value)}
-                                required
-                            />
-                        </div>
-                    </div>
-
-                    <div className="input-group">
-                        <label htmlFor="deviceName">{t('login.device_name')}</label>
-                        <div style={{ position: "relative" }}>
-                            <Server size={18} style={{ position: "absolute", left: 14, top: 12, color: "#8E8E93" }} />
-                            <input
-                                id="deviceName"
-                                type="text"
-                                className="modern-input"
-                                style={{ paddingLeft: 40 }}
-                                placeholder={t('login.placeholder_device_name')}
-                                value={deviceName}
-                                onChange={(e) => setDeviceName(e.target.value)}
-                                required
-                            />
-                        </div>
-                    </div>
-
-                    <div className="input-group">
-                        <label htmlFor="password">{t('login.master_password')}</label>
-                        <div style={{ position: "relative" }}>
-                            <Lock size={18} style={{ position: "absolute", left: 14, top: 12, color: "#8E8E93" }} />
-                            <input
-                                id="password"
-                                type="password"
-                                className="modern-input"
-                                style={{ paddingLeft: 40 }}
-                                placeholder={hasSavedPwd && !isRegistering ? t('login.placeholder_password_saved') : t('login.placeholder_password')}
-                                value={password}
-                                onChange={(e) => setPassword(e.target.value)}
-                                required={isRegistering || !hasSavedPwd}
-                            />
-                        </div>
-                        {isRegistering && (
-                            <div style={{ marginTop: "8px", fontSize: "12px", color: "var(--color-text-muted)", lineHeight: 1.5 }}>
-                                {t('login.register_password_hint')}
-                            </div>
-                        )}
-                    </div>
-
-                    {isRegistering && (
-                        <div className="input-group">
-                            <label htmlFor="passwordHint">{t('login.password_hint')}</label>
-                            <input
-                                id="passwordHint"
-                                type="text"
-                                className="modern-input"
-                                placeholder={t('login.placeholder_password_hint')}
-                                value={passwordHint}
-                                onChange={(e) => setPasswordHint(e.target.value)}
-                                maxLength={200}
-                            />
-                            <div style={{ marginTop: "4px", fontSize: "11px", color: "var(--color-text-muted)" }}>
-                                {t('login.password_hint_warning')}
-                            </div>
-                        </div>
-                    )}
-
-                    {!isRegistering && loginHint && loginHint.hint && (
-                        <div style={{ marginTop: "8px", padding: "10px 12px", borderRadius: "8px", background: "rgba(255,159,10,0.1)", border: "1px solid rgba(255,159,10,0.2)", fontSize: "13px", color: "#ff9f0a" }}>
-                            <span style={{ fontWeight: 500 }}>{t('login.password_hint_label')}</span> {loginHint.hint}
-                            <span style={{ display: "block", marginTop: "4px", fontSize: "12px", color: "var(--color-text-muted)" }}>
-                                {t('login.failed_attempts', { count: loginHint.attempts })}
-                            </span>
-                        </div>
-                    )}
-
-                    {!isRegistering && (
-                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: "12px", marginBottom: "4px", gap: "10px", whiteSpace: "nowrap" }}>
-                            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                                <input
-                                    type="checkbox"
-                                    id="rememberPwd"
-                                    checked={rememberPwd}
-                                    onChange={(e) => {
-                                        const checked = e.target.checked;
-                                        setRememberPwd(checked);
-                                        if (!checked) setAutoLogin(false); // Constraint: No remember -> No auto
-                                    }}
-                                    style={{ width: "16px", height: "16px", cursor: "pointer", accentColor: "var(--color-primary)" }}
-                                />
-                                <label htmlFor="rememberPwd" style={{ fontSize: "13px", color: "var(--color-text-muted)", cursor: "pointer", userSelect: "none" }}>
-                                    {t('login.remember_pwd')}
-                                </label>
-                            </div>
-
-                            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                                <input
-                                    type="checkbox"
-                                    id="autoLogin"
-                                    checked={autoLogin}
-                                    onChange={(e) => {
-                                        const checked = e.target.checked;
-                                        setAutoLogin(checked);
-                                        if (checked) setRememberPwd(true); // Constraint: Auto login implies Remember pwd
-                                    }}
-                                    style={{ width: "16px", height: "16px", cursor: "pointer", accentColor: "var(--color-primary)" }}
-                                />
-                                <label htmlFor="autoLogin" style={{ fontSize: "13px", color: "var(--color-text-muted)", cursor: "pointer", userSelect: "none" }}>
-                                    {t('login.auto_login')}
-                                </label>
-                            </div>
-                        </div>
-                    )}
-
-                    <button
-                        type="submit"
-                        disabled={loading}
-                        className={`btn-primary ${loading ? "loading" : ""}`}
-                        style={{ marginTop: "16px", height: "48px" }}
-                    >
-                        {loading ? (isRegistering ? t('login.msg_connecting') : t('login.msg_logging_in')) : (isRegistering ? t('login.btn_register') : t('login.btn_login'))}
-                    </button>
-
-                    <div style={{ textAlign: "center", marginTop: "12px" }}>
-                        <button
-                            type="button"
-                            className="btn-ghost"
-                            onClick={() => {
-                                setIsRegistering(!isRegistering);
-                                setErrorMsg("");
-                                setSuccessMsg("");
-                                setLoginHint(null);
-                                setPasswordHint("");
-                            }}
-                            style={{ fontSize: "14px", color: "var(--color-primary)" }}
-                        >
-                            {isRegistering ? t('login.toggle_login') : t('login.toggle_register')}
-                        </button>
-                    </div>
-                </form>
-            </motion.div>
-
-            {/* Conflict Resolution Modal */}
-            <AnimatePresence>
-                {showConflictModal && (
-                    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", backdropFilter: "blur(4px)", zIndex: 999, display: "flex", alignItems: "center", justifyContent: "center" }}>
-                        <motion.div
-                            initial={{ scale: 0.9, opacity: 0 }}
-                            animate={{ scale: 1, opacity: 1 }}
-                            exit={{ scale: 0.9, opacity: 0 }}
-                            style={{ background: "var(--color-surface-elevated)", padding: 24, borderRadius: 12, width: 440, boxShadow: "var(--shadow-glass)" }}
-                        >
-                            <h3 style={{ marginTop: 0, color: "var(--color-text-main)" }}>⚠️ {t('login.conflict_title')}</h3>
-                            <p style={{ color: "var(--color-text-muted)", fontSize: 13, lineHeight: 1.5 }}>
-                                {t('login.conflict_desc')}
-                            </p>
-
-                            <div style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 24 }}>
-                                <button className="btn-primary" onClick={() => {
-                                    setIsRegistering(false); // Switch to login
-                                    setShowConflictModal(false);
-                                }}>{t('login.conflict_merge')}</button>
-
-                                <div style={{ display: "flex", gap: 8 }}>
-                                    <input
-                                        type="text"
-                                        className="modern-input"
-                                        placeholder={t('login.rename_placeholder')}
-                                        value={renameValue}
-                                        onChange={e => setRenameValue(e.target.value)}
-                                        style={{ flex: 1 }}
-                                    />
-                                    <button className="btn-outline" disabled={!renameValue || renameValue === username} onClick={async () => {
-                                        try {
-                                            const success = await invoke<boolean>("rename_local_account", {
-                                                oldUsername: username,
-                                                newUsername: renameValue
-                                            });
-                                            if (success) {
-                                                setUsername(renameValue);
-                                                setShowConflictModal(false);
-                                                setSuccessMsg(t("login.rename_success"));
-                                                localStorage.setItem('yibovibe_username', renameValue);
-                                            }
-                                        } catch (e) {
-                                            setErrorMsg(formatOperationError(t, "AUTH_RENAME_LOCAL_FAILED", "login.error_rename_failed", { detail: String(e) }));
-                                            setShowConflictModal(false);
-                                        }
-                                    }}>{t('login.conflict_rename')}</button>
-                                </div>
-                            </div>
-
-                            <button className="btn-ghost" style={{ marginTop: 16, width: "100%", fontSize: 13, color: "var(--color-text-muted)" }} onClick={() => setShowConflictModal(false)}>
-                                {t('login.conflict_cancel')}
-                            </button>
-                        </motion.div>
-                    </div>
-                )}
-            </AnimatePresence>
-
+    return <section className="glass-panel">
+        <div className="nas-row">
+            <h2>{t('nas.account')}</h2>
+            <span className="nas-status" data-online={signedIn && session.connected}>
+                {t(pending ? 'nas.busy' : !session ? 'nas.unknown' : !signedIn ? 'nas.offline' : session.connected ? 'nas.online' : 'nas.disconnected')}
+            </span>
         </div>
-    );
+        {signedIn ? <div className="nas-row">
+            <div><strong>{session.username}</strong><p>{session.server_url}</p></div>
+            <button className="btn-ghost" disabled={pending} onClick={logout}>{t('nas.logout')}</button>
+        </div> : <form onSubmit={submit}>
+            {autoFailed && <p>{t('nas.autoFailed')}</p>}
+            <fieldset disabled={pending}>
+                <div className="nas-fields">
+                    <label>{t('login.server_url')}<input className="modern-input" list="nas-history" placeholder="https://nas.example.com" value={address} onChange={e => { resetIdentity(); setAddress(e.target.value); }} /></label>
+                    <datalist id="nas-history">{urls.map(url => <option key={url} value={url} />)}</datalist>
+                    <label>{t('login.username')}<input className="modern-input" autoComplete="off" value={user} onChange={e => { resetIdentity(); setUser(e.target.value); }} /></label>
+                    <label>{t('nas.password')}<input className="modern-input" type="password" autoComplete="off" placeholder={t(register ? 'nas.minimum' : saved ? 'login.placeholder_password_saved' : 'nas.enter')} value={password} onChange={e => setPassword(e.target.value)} /></label>
+                    {register ? <label>{t('login.password_hint')}<input className="modern-input" placeholder={t('login.password_hint_warning')} value={hint} onChange={e => setHint(e.target.value)} /></label>
+                        : <label>{t('nas.device')}<input className="modern-input" value={device} onChange={e => setDevice(e.target.value)} /></label>}
+                </div>
+                {/^http:\/\//i.test(serverUrl) && <p className="nas-warning">{t(invalid || 'nas.lan')}</p>}
+                {!register && <div className="nas-options">
+                    <label><input type="checkbox" checked={keep} onChange={e => { setRemember(e.target.checked); if (!e.target.checked) setAuto(false); }} />{t('nas.remember')}</label>
+                    <label><input type="checkbox" checked={auto} onChange={e => { setAuto(e.target.checked); if (e.target.checked) setRemember(true); }} />{t('nas.auto')}</label>
+                </div>}
+                <div className="nas-options">
+                    <button className="btn-primary" type="submit">{t(register ? 'nas.register' : 'nas.login')}</button>
+                    <button className="btn-ghost" type="button" onClick={() => { resetIdentity(); setRegister(!register); }}>{t(register ? 'nas.back' : 'nas.register')}</button>
+                </div>
+                {conflict && <div className="nas-options">
+                    <input className="modern-input" placeholder={t('login.rename_placeholder')} value={rename} onChange={e => setRename(e.target.value)} />
+                    <button type="button" className="btn-ghost" disabled={!rename.trim() || rename.trim() === username} onClick={renameAccount}>{t('login.conflict_rename')}</button>
+                </div>}
+            </fieldset>
+        </form>}
+        {error && <p role="alert">{error}</p>}
+        {message && <p role="status">{message}</p>}
+    </section>;
 }

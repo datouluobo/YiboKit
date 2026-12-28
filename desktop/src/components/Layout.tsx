@@ -1,11 +1,30 @@
-import { Outlet, useNavigate, useLocation } from "react-router-dom";
+import { Navigate, Outlet, useOutletContext, useNavigate, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
-    LayoutDashboard, Flame, ShieldCheck, Settings, LogOut, BookOpen, Keyboard, Shield, Database,
+    LayoutDashboard, Flame, ShieldCheck, Settings, Cloud, BookOpen, Keyboard, Shield, Database,
     Sparkles
 } from "lucide-react";
+
+import { publishSession, startNas, type NasSession } from "../pages/Login";
+
+export interface SessionContext {
+    session: NasSession | null;
+    pending: boolean;
+    setPending: (value: boolean) => void;
+    autoFailed: boolean;
+}
+
+function canManage(session: NasSession | null) {
+    return !!session?.authenticated && session.connected && session.role === 'admin';
+}
+
+export function AdminOnly({ children }: { children: React.ReactNode }) {
+    const { session, pending } = useOutletContext<SessionContext>();
+    if (pending) return null;
+    return canManage(session) ? children : <Navigate to="/app/flowmind" replace />;
+}
 
 interface NavItem {
     id: string;
@@ -28,6 +47,7 @@ const BASE_NAV: NavItem[] = [
     { id: "flowrules", path: "/app/flowrules", icon: ShieldCheck, labelKey: "nav.flowrules", tooltipKey: "nav.tooltip_flowrules" },
 
     // Group 3: System
+    { id: "sync-settings", path: "/app/sync-settings", icon: Cloud, labelKey: "nas.title", tooltipKey: "nas.subtitle" },
     { id: "settings", path: "/app/settings", icon: Settings, labelKey: "nav.settings", tooltipKey: "nav.tooltip_settings" },
 ];
 
@@ -43,29 +63,39 @@ export default function Layout() {
     const { t } = useTranslation();
     const navigate = useNavigate();
     const location = useLocation();
-    const [userRole, setUserRole] = useState(() => localStorage.getItem('yibovibe_user_role') || 'user');
-    const isAdmin = userRole === 'admin';
+    const [session, setSession] = useState<NasSession | null>(null);
+    const [pending, setPending] = useState(true);
+    const [autoFailed, setAutoFailed] = useState(false);
+    const isAdmin = !pending && canManage(session);
 
     useEffect(() => {
+        let revision = 0;
         let mounted = true;
-
-        const syncRole = async () => {
-            try {
-                const role = await invoke<string>("get_user_role");
-                if (!mounted) return;
-                const normalizedRole = role || "user";
-                setUserRole(normalizedRole);
-                localStorage.setItem('yibovibe_user_role', normalizedRole);
-            } catch {
-                if (!mounted) return;
-                const fallbackRole = localStorage.getItem('yibovibe_user_role') || 'user';
-                setUserRole(fallbackRole);
-            }
+        const refresh = async () => {
+            const request = ++revision;
+            const current = await invoke<NasSession>("get_nas_session").catch(() => null);
+            if (!mounted || request !== revision) return;
+            publishSession(current);
+            setSession(current);
         };
-
-        syncRole();
+        const changed = () => {
+            setSession(null);
+            setAutoFailed(false);
+            void refresh();
+        };
+        window.addEventListener('yibokit-session-changed', changed);
+        window.addEventListener('focus', refresh);
+        const timer = window.setInterval(refresh, 5000);
+        startNas().then(failed => {
+            if (!mounted) return;
+            setAutoFailed(failed);
+            void refresh().finally(() => { if (mounted) setPending(false); });
+        });
         return () => {
             mounted = false;
+            window.clearInterval(timer);
+            window.removeEventListener('focus', refresh);
+            window.removeEventListener('yibokit-session-changed', changed);
         };
     }, []);
 
@@ -73,22 +103,6 @@ export default function Layout() {
         if (!isAdmin) return [...BASE_NAV, FLOWINFO_ITEM];
         return [...BASE_NAV, ADMIN_ITEM, FLOWINFO_ITEM];
     }, [isAdmin]);
-
-    const handleLogout = useCallback(async () => {
-        try {
-            await invoke("logout_engine");
-        } catch {
-            // Keep client logout resilient even if native state reset fails.
-        }
-
-        localStorage.removeItem('yibovibe_server_url');
-        localStorage.removeItem('yibovibe_username');
-        localStorage.removeItem('yibovibe_connected_at');
-        localStorage.removeItem('yibovibe_auto_login');
-        localStorage.removeItem('yibovibe_user_role');
-        setUserRole('user');
-        navigate("/");
-    }, [navigate]);
 
     return (
         <div className="layout-container" style={{ display: 'flex', height: '100%', width: '100%', overflow: 'hidden' }}>
@@ -110,11 +124,9 @@ export default function Layout() {
 
                 {/* Nav Items */}
                 <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '2px', padding: '0 12px', overflowY: 'auto' }}>
-                    {navItems.map((item, idx) => {
+                    {navItems.map((item) => {
                         const isActive = location.pathname === item.path;
-                        // divider before Settings (last BASE_NAV item)
-                        const groupDividers = [BASE_NAV.length - 1]; // before these indices
-                        const showDivider = groupDividers.includes(idx);
+                        const showDivider = item.id === 'sync-settings';
                         return (
                             <div key={item.id}>
                                 {showDivider && <div style={{ height: '1px', background: 'var(--color-border)', margin: '8px 14px', opacity: 0.5 }} />}
@@ -164,25 +176,9 @@ export default function Layout() {
                         );
                     })}
                 </div>
-
-                {/* Logout */}
-                <div style={{ padding: '0 12px', marginTop: '10px' }}>
-                    <button
-                        className="btn-ghost"
-                        onClick={handleLogout}
-                        style={{
-                            width: '100%', display: 'flex', justifyContent: 'flex-start',
-                            padding: '9px 14px', color: '#ff4d4f', fontSize: '13.5px',
-                            gap: '11px', alignItems: 'center'
-                        }}
-                    >
-                        <LogOut size={17} />
-                        {t('dashboard.logout')}
-                    </button>
-                </div>
             </aside>
-            <main style={{ flex: 1, padding: '24px', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-                <Outlet />
+            <main style={{ flex: 1, minWidth: 0, padding: '24px', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+                <Outlet context={{ session, pending, setPending, autoFailed } satisfies SessionContext} />
             </main>
         </div>
     );

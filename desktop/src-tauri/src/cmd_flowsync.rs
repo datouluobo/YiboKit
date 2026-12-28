@@ -67,19 +67,24 @@ pub async fn get_flowsync_diagnostics(
         .unwrap_or_default()
         .to_string_lossy()
         .to_string();
-    let global_dir = yibovibe_core::backup::get_data_dir()
+    let global_dir = yibovibe_core::local_auth::get_yibovibe_global_dir()
         .to_string_lossy()
         .to_string();
     let active_user_dir = yibovibe_core::backup::get_data_dir()
-        .join("users")
         .to_string_lossy()
         .to_string();
-    let active_user = state.runtime_username.lock().await.clone();
-    let is_connected = *state.is_connected.lock().await;
-    let server_url = state.runtime_server_url.lock().await.clone();
-    let username = state.runtime_username.lock().await.clone();
-    let device_name = state.runtime_device_name.lock().await.clone();
-    let remote_device_id = *state.runtime_remote_device_id.lock().await;
+    let active_user = yibovibe_core::local_auth::ACTIVE_USER
+        .read()
+        .unwrap()
+        .clone();
+    let nas = state.nas.lock().await;
+    let session = nas.as_ref();
+    let is_connected = session.and_then(crate::NasRuntime::sender).is_some();
+    let server_url = session.map(|s| s.auth.server_url.clone());
+    let username = session.map(|s| s.auth.username.clone());
+    let device_name = session.map(|s| s.auth.device_name.clone());
+    let remote_device_id = session.map(|s| s.auth.device_id);
+    drop(nas);
     let persistent_fp = {
         let cfg = yibovibe_core::config::GLOBAL_CONFIG.read().unwrap();
         cfg.device_fingerprint.clone()
@@ -158,14 +163,11 @@ pub async fn get_cluster_devices(
         device_fingerprint: runtime_fingerprint,
     };
 
-    let login_result = client
+    let d = client
         .login(login_payload)
-        .await
-        .map_err(|e| format!("Network Connection Error: {}", e))?;
-    if login_result.code != 200 || login_result.data.is_none() {
-        return Err(format!("Auth Failed: {}", login_result.msg));
-    }
-    let d = login_result.data.unwrap();
+        .await?
+        .data
+        .ok_or("Invalid NAS login response")?;
     let access_token = d
         .get("access_token")
         .and_then(|v| v.as_str())
@@ -194,19 +196,17 @@ pub async fn get_cluster_devices(
 pub async fn list_flowsync_online_devices(
     state: tauri::State<'_, AppState>,
 ) -> Result<Vec<ClusterDevice>, String> {
-    let server_url = state
-        .runtime_server_url
+    let auth = state
+        .nas
         .lock()
         .await
-        .clone()
-        .ok_or("FlowSync is not connected to a remote server")?;
-    let access_token = state
-        .runtime_access_token
-        .lock()
-        .await
-        .clone()
-        .ok_or("FlowSync access token is unavailable")?;
-    let local_device_id = *state.runtime_remote_device_id.lock().await;
+        .as_ref()
+        .ok_or("Not authenticated")?
+        .auth
+        .clone();
+    let server_url = auth.server_url.clone();
+    let access_token = auth.token.clone();
+    let local_device_id = Some(auth.device_id);
 
     let client = ApiClient::new(server_url);
     let devices = client
@@ -276,14 +276,7 @@ pub async fn get_vault_sync_status(
         device_fingerprint: runtime_fingerprint,
     };
 
-    let login_result = client
-        .login(login_payload)
-        .await
-        .map_err(|e| format!("Network Connection Error: {}", e))?;
-    if login_result.code != 200 || login_result.data.is_none() {
-        return Err(format!("Auth Failed: {}", login_result.msg));
-    }
-    let d = login_result.data.unwrap();
+    let d = client.login(login_payload).await?.data.ok_or("Invalid NAS login response")?;
     let resp_kdf_salt = d
         .get("kdf_salt")
         .and_then(|v| v.as_str())
@@ -359,12 +352,6 @@ pub async fn resolve_sync_conflict(
             device_fingerprint: runtime_fingerprint,
         })
         .await?;
-    if login_result.code != 200 || login_result.data.is_none() {
-        return Err(format!(
-            "Login failed during sync resolve: {}",
-            login_result.msg
-        ));
-    }
     let resp_kdf_salt = login_result
         .data
         .as_ref()
@@ -430,7 +417,7 @@ pub async fn create_flowsync_entry_from_path(
     };
     if sync_enabled {
         let device_label = resolve_runtime_device_name(&state).await;
-        let ws_tx = state.ws_tx.lock().await.clone();
+        let ws_tx = state.ws_sender().await;
         if let Some(tx) = ws_tx {
             yibovibe_core::clipboard::ClipboardMonitor::send_flow_entry_offer(
                 &record,
@@ -550,11 +537,7 @@ pub async fn download_flowsync_entry(
         )
     })?;
 
-    let tx = state
-        .ws_tx
-        .lock()
-        .await
-        .clone()
+    let tx = state.ws_sender().await
         .ok_or("FlowSync websocket is not connected")?;
     tx.send(yibovibe_core::ws::WsMessage {
         sender_uid: 0,
@@ -703,11 +686,7 @@ pub async fn push_flowsync_entry_to_device(
     target_device_name: String,
 ) -> Result<serde_json::Value, String> {
     let record = load_local_transferable_entry(entry_id, "device push")?;
-    let tx = state
-        .ws_tx
-        .lock()
-        .await
-        .clone()
+    let tx = state.ws_sender().await
         .ok_or("FlowSync websocket is not connected")?;
 
     let transfer_id = uuid::Uuid::new_v4().to_string();

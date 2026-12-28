@@ -1,6 +1,8 @@
 import { useTranslation } from "react-i18next";
 import { useState, useEffect, useCallback, useRef, useMemo, memo, useLayoutEffect } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { Link, useOutletContext } from "react-router-dom";
+import type { SessionContext } from "../components/Layout";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { motion, AnimatePresence } from "framer-motion";
@@ -363,7 +365,10 @@ export default function FlowSync() {
     const [diagnostics, setDiagnostics] = useState<FlowSyncDiagnostics | null>(null);
     const [diagnosticsLoading, setDiagnosticsLoading] = useState(false);
     const [showDiagnostics, setShowDiagnostics] = useState(false);
-    const [currentUserRole, setCurrentUserRole] = useState(() => localStorage.getItem("yibovibe_user_role") || "");
+    const { session } = useOutletContext<SessionContext>();
+    const online = !!session?.authenticated && session.connected;
+    const currentUserRole = online ? session.role : "";
+    const loginLink = <Link to="/app/sync-settings" style={{ color: "var(--color-primary)" }}>{t("nas.login")}</Link>;
     const clearMenuRef = useRef<HTMLDivElement>(null);
     const createMenuRef = useRef<HTMLDivElement>(null);
     const pushMenuRef = useRef<HTMLDivElement>(null);
@@ -457,7 +462,7 @@ export default function FlowSync() {
             });
             if (result.success) {
                 localStorage.setItem("yibovibe_user_role", result.role);
-                setCurrentUserRole(result.role);
+                window.dispatchEvent(new Event("yibokit-session-changed"));
                 return true;
             }
         } catch (error) {
@@ -647,10 +652,6 @@ export default function FlowSync() {
         }
     }, [invokeServerAction]);
 
-    useEffect(() => {
-        void loadMyStagedObjects();
-    }, [loadMyStagedObjects]);
-
     const loadMyShareLinks = useCallback(async () => {
         try {
             const links = await invokeServerAction<FlowSyncShareLinkInfo[]>("list_my_flowsync_share_links");
@@ -663,8 +664,19 @@ export default function FlowSync() {
     }, [invokeServerAction]);
 
     useEffect(() => {
+        if (!online) {
+            setFilterStage("all");
+            setStagedObjects([]);
+            setShareLinks([]);
+            setStagingPrefs(null);
+            setStagingPolicy(null);
+            setShowPushMenu(false);
+            setPushDevices([]);
+            return;
+        }
+        void loadMyStagedObjects();
         void loadMyShareLinks();
-    }, [loadMyShareLinks]);
+    }, [online, loadMyStagedObjects, loadMyShareLinks]);
 
     const loadStagingPolicy = useCallback(async () => {
         if (currentUserRole !== "admin") {
@@ -690,14 +702,15 @@ export default function FlowSync() {
             setShowPushMenu(false);
             return;
         }
+        void loadTransferState(selectedLog.id);
+        if (!online) return;
         void Promise.all([
-            loadTransferState(selectedLog.id),
             loadStagingPreferences(),
             loadMyStagedObjects(),
             loadMyShareLinks(),
             loadStagingPolicy(),
         ]);
-    }, [loadMyShareLinks, loadMyStagedObjects, loadStagingPolicy, loadStagingPreferences, loadTransferState, selectedLog]);
+    }, [online, loadMyShareLinks, loadMyStagedObjects, loadStagingPolicy, loadStagingPreferences, loadTransferState, selectedLog]);
 
     useEffect(() => {
         if (!selectedLog || !["file", "bundle"].includes(selectedLog.type)) return;
@@ -1193,6 +1206,9 @@ export default function FlowSync() {
             {debugMode && showDiagnostics && (
               <div style={{
                   marginBottom: "12px",
+                  maxHeight: "25vh",
+                  overflowY: "auto",
+                  flexShrink: 0,
                   padding: "12px 14px",
                 background: "var(--color-surface-elevated)",
                 border: "1px solid var(--color-glass-border)",
@@ -1309,12 +1325,14 @@ export default function FlowSync() {
                 borderRadius: "var(--radius-md)", border: "1px solid var(--color-glass-border)",
                 flexShrink: 0, alignItems: "center",
             }}>
-                <FilterGroup title="" value={filterStage} onChange={v => setFilterStage(v as StageFilter)} options={[
-                    { key: "all", label: "所有" },
-                    { key: "staged", label: "暂存" },
-                    { key: "shared", label: "外链" },
-                ]} />
-                <ToolbarDivider />
+                {online && <>
+                    <FilterGroup title="" value={filterStage} onChange={v => setFilterStage(v as StageFilter)} options={[
+                        { key: "all", label: "所有" },
+                        { key: "staged", label: "暂存" },
+                        { key: "shared", label: "外链" },
+                    ]} />
+                    <ToolbarDivider />
+                </>}
                 <FilterGroup title={t("sync.filter_time_label")} value={filterTime} onChange={v => { setFilterTime(v as TimeFilter); setSearchActive(false); }} options={[
                     { key: "all", label: t("sync.filter_all") },
                     { key: "today", label: t("sync.filter_today") },
@@ -1398,7 +1416,7 @@ export default function FlowSync() {
                                         const textLineClamp = Math.max(2, Math.min(12, Math.floor(itemHeight / 16)));
                                         const isStagedEntry = ["file", "bundle"].includes(log.type) && stagedHashSet.has(log.hash);
                                         const inner = (
-                                            <div style={{ display: "flex", gap: "10px", alignItems: "stretch", minHeight: `${itemHeight}px`, height: `${itemHeight}px` }}>
+                                            <div style={{ display: "flex", gap: "10px", alignItems: "center", minHeight: `${itemHeight}px` }}>
                                                 {/* Left: Info column */}
                                                 <div style={{ flexShrink: 0, display: "flex", flexDirection: "column", justifyContent: "center", gap: "6px", width: "128px", minHeight: 0 }}>
                                                     <div style={{ minWidth: 0 }}>
@@ -1460,7 +1478,7 @@ export default function FlowSync() {
                                                 </div>
                                                 {/* Right: Content area */}
                                                 <div style={{
-                                                    flex: 1, minWidth: 0, minHeight: 0, height: "100%", alignSelf: "stretch", borderRadius: "6px",
+                                                    flex: 1, minWidth: 0, minHeight: 0, height: `${itemHeight}px`, borderRadius: "6px",
                                                     overflow: "hidden",
                                                     background: log.type === "image" ? "var(--color-surface)" : "var(--color-surface)",
                                                     display: "flex", alignItems: "center",
@@ -1618,7 +1636,7 @@ export default function FlowSync() {
                                         )}
                                     </div>
 
-                                    <div style={{ display: "grid", gap: "20px", gridTemplateColumns: "repeat(auto-fit, minmax(420px, 1fr))", alignItems: "start" }}>
+                                    {!online ? loginLink : <div style={{ display: "grid", gap: "20px", gridTemplateColumns: "repeat(auto-fit, minmax(min(420px, 100%), 1fr))", alignItems: "start" }}>
                                     <div style={{ padding: "14px", borderRadius: "18px", border: "1px solid rgba(34, 197, 94, 0.22)", background: "linear-gradient(180deg, rgba(240, 253, 244, 0.9), rgba(255,255,255,0.96))", boxShadow: "0 12px 28px rgba(34, 197, 94, 0.07)", display: "flex", flexDirection: "column", gap: "12px" }}>
                                         <div style={{ display: "flex", justifyContent: "space-between", gap: "10px", flexWrap: "wrap", alignItems: "center" }}>
                                             <div style={{ fontSize: "13px", fontWeight: 700, color: "#166534" }}>NAS 暂存</div>
@@ -1774,7 +1792,7 @@ export default function FlowSync() {
                                             </div>
                                         </div>
                                     </div>
-                                    </div>
+                                    </div>}
                                 </div>
                             ) : (
                                 <div style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0 }}>
@@ -1834,7 +1852,7 @@ export default function FlowSync() {
                 marginTop: "auto", padding: "6px 12px", flexShrink: 0,
                 background: "var(--color-surface-elevated)", borderRadius: "var(--radius-sm)",
                 border: "1px solid var(--color-glass-border)",
-                display: "flex", alignItems: "center", gap: "16px",
+                display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px 12px",
                 fontSize: "12px", color: "var(--color-text-muted)",
             }}>
                 <div style={{ position: "relative" }} ref={createMenuRef}>
@@ -1935,6 +1953,7 @@ export default function FlowSync() {
                 <span>{t("sync.record_count", { count: totalCount })}</span>
 
                 <ToolbarDivider />
+                {!online ? loginLink : <>
                 <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
                     <span style={{ whiteSpace: "nowrap" }}>服务器默认保留时长</span>
                     <div style={{ minWidth: "180px", pointerEvents: savingStagePrefs ? "none" : "auto", opacity: savingStagePrefs ? 0.7 : 1 }}>
@@ -1959,6 +1978,7 @@ export default function FlowSync() {
                 >
                     <Download size={13} /> {pulling ? "拉取中..." : "拉取最近5条"}
                 </button>
+                </>}
 
                 <ToolbarDivider />
                 <div style={{ position: "relative" }} ref={clearMenuRef}>

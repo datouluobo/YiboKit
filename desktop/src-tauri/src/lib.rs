@@ -1,4 +1,4 @@
-use log::{info, warn};
+use log::warn;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{Emitter, Manager};
@@ -49,23 +49,11 @@ lazy_static::lazy_static! {
 
 // ── Shared state struct ──
 pub struct AppState {
-    pub is_connected: Mutex<bool>,
-    pub ws_tx: Mutex<Option<tokio::sync::mpsc::Sender<yibovibe_core::ws::WsMessage>>>,
-    pub runtime_server_url: Mutex<Option<String>>,
-    pub runtime_username: Mutex<Option<String>>,
-    pub runtime_device_name: Mutex<Option<String>>,
-    pub runtime_remote_device_id: Mutex<Option<u32>>,
-    pub persistent_device_fingerprint: Mutex<Option<String>>,
-    pub runtime_device_fingerprint: Mutex<Option<String>>,
-    pub runtime_access_token: Mutex<Option<String>>,
-    pub runtime_role: Mutex<Option<String>>,
-    /// E2EE master key for clipboard sync, derived at login; kept so the
-    /// background guard can re-attach sync after a WebSocket drop.
-    pub runtime_master_key: Mutex<Option<std::sync::Arc<yibovibe_core::crypto::MasterKey>>>,
-    /// Broker task draining the current NAS WebSocket (aborted on logout).
-    pub sync_broker: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
+    // Serialize explicit login/logout, but never block session queries on network I/O.
+    auth_change: Mutex<()>,
+    nas: Mutex<Option<NasRuntime>>,
     /// Process-wide clipboard monitor: local history capture runs from app
-    /// start; NAS sync is attached per connection via `attach_clipboard_sync`.
+    /// start; NAS sync is attached per connection after NAS authentication.
     pub clipboard_monitor: std::sync::Arc<yibovibe_core::clipboard::ClipboardMonitor>,
 }
 
@@ -92,7 +80,13 @@ pub(crate) fn current_unix_ms() -> i64 {
 }
 
 pub(crate) async fn resolve_runtime_device_name(state: &tauri::State<'_, AppState>) -> String {
-    if let Some(device_name) = state.runtime_device_name.lock().await.clone() {
+    if let Some(device_name) = state
+        .nas
+        .lock()
+        .await
+        .as_ref()
+        .map(|s| s.auth.device_name.clone())
+    {
         let trimmed = device_name.trim();
         if !trimmed.is_empty() {
             return trimmed.to_string();
@@ -121,19 +115,9 @@ pub(crate) fn resolve_runtime_device_fingerprint(base_fingerprint: &str) -> Stri
 pub(crate) async fn require_runtime_server_auth(
     state: &tauri::State<'_, AppState>,
 ) -> Result<(String, String), String> {
-    let token = state
-        .runtime_access_token
-        .lock()
-        .await
-        .clone()
-        .ok_or("Not authenticated".to_string())?;
-    let server_url = state
-        .runtime_server_url
-        .lock()
-        .await
-        .clone()
-        .ok_or("Not connected to server".to_string())?;
-    Ok((server_url, token))
+    let nas = state.nas.lock().await;
+    let session = nas.as_ref().ok_or("Not authenticated")?;
+    Ok((session.auth.server_url.clone(), session.auth.token.clone()))
 }
 
 pub(crate) fn sanitize_stage_name(name: &str) -> String {
@@ -307,130 +291,114 @@ pub(crate) fn dismiss_hint_window_internal() {
 
 // ── Sync channel (NAS WebSocket used by FlowSync / device presence) ──
 
-/// Re-establishes the NAS WebSocket when it dropped, so FlowSync offers,
-/// history requests and server-side device presence keep working.
-pub(crate) async fn reconnect_sync_channel(app: &tauri::AppHandle) -> Result<(), String> {
-    let state = app.state::<AppState>();
-    if state.ws_tx.lock().await.is_some() {
-        return Ok(());
+use std::sync::Arc;
+use yibovibe_core::clipboard::{set_sync_context, SyncContext};
+use yibovibe_core::ws::{WsClient, WsMessage};
+
+type WsSender = tokio::sync::mpsc::Sender<WsMessage>;
+
+struct NasAuth {
+    server_url: String,
+    username: String,
+    role: String,
+    token: String,
+    device_name: String,
+    device_id: u32,
+    master_key: Arc<yibovibe_core::crypto::MasterKey>,
+}
+
+struct NasRuntime {
+    auth: Arc<NasAuth>,
+    channel: Option<(WsSender, tauri::async_runtime::JoinHandle<()>)>,
+}
+
+impl NasRuntime {
+    fn sender(&self) -> Option<WsSender> {
+        self.channel
+            .as_ref()
+            .filter(|(tx, _)| !tx.is_closed())
+            .map(|(tx, _)| tx.clone())
     }
-    let server_url = state
-        .runtime_server_url
-        .lock()
-        .await
-        .clone()
-        .ok_or("missing runtime server url".to_string())?;
-    let access_token = state
-        .runtime_access_token
-        .lock()
-        .await
-        .clone()
-        .ok_or("missing runtime access token".to_string())?;
-    let (ws_client, ws_rx) = yibovibe_core::ws::WsClient::connect(&server_url, &access_token)
-        .await
-        .map_err(|e| format!("websocket reconnect failed: {e}"))?;
-    *state.is_connected.lock().await = true;
-    *state.ws_tx.lock().await = Some(ws_client.tx.clone());
-    attach_clipboard_sync(app, ws_client.tx.clone(), ws_rx).await;
-    info!("[SyncChannel] Reconnected NAS sync channel.");
+
+    fn disconnect(&mut self) {
+        if let Some((_, task)) = self.channel.take() {
+            set_sync_context(None);
+            task.abort();
+        }
+    }
+}
+
+impl AppState {
+    async fn ws_sender(&self) -> Option<WsSender> {
+        self.nas.lock().await.as_ref().and_then(NasRuntime::sender)
+    }
+}
+
+async fn reconnect_sync_channel(app: &tauri::AppHandle) -> Result<(), &'static str> {
+    let state = app.state::<AppState>();
+    let auth = {
+        let nas = state.nas.lock().await;
+        let Some(session) = nas.as_ref() else {
+            return Ok(());
+        };
+        if session.sender().is_some() {
+            return Ok(());
+        }
+        session.auth.clone()
+    };
+    let (client, rx) = time::timeout(
+        Duration::from_secs(5),
+        WsClient::connect(&auth.server_url, &auth.token),
+    )
+    .await
+    .map_err(|_| "WS timeout")?
+    .map_err(|_| "WS unavailable")?;
+    let mut nas = state.nas.lock().await;
+    // A logout or another login may have completed during the handshake.
+    let Some(session) = nas
+        .as_mut()
+        .filter(|s| Arc::ptr_eq(&s.auth, &auth) && s.sender().is_none())
+    else {
+        return Ok(());
+    };
+    session.disconnect();
+    let ctx = SyncContext {
+        server_url: auth.server_url.clone(),
+        token: auth.token.clone(),
+        master_key: auth.master_key.clone(),
+        ws_tx: client.tx.clone(),
+        device_label: auth.device_name.clone(),
+    };
+    set_sync_context(Some(ctx.clone()));
+    let monitor = state.clipboard_monitor.clone();
+    let handle = app.clone();
+    let own = client.tx.downgrade();
+    let task = tauri::async_runtime::spawn(async move {
+        monitor.receive(rx, ctx).await;
+        let state = handle.state::<AppState>();
+        let mut nas = state.nas.lock().await;
+        if let Some(session) = nas.as_mut() {
+            if let (Some((current, _)), Some(own)) = (&session.channel, own.upgrade()) {
+                if current.same_channel(&own) {
+                    session.channel = None;
+                    set_sync_context(None);
+                }
+            }
+        }
+    });
+    session.channel = Some((client.tx, task));
     Ok(())
 }
 
-/// Wires a freshly opened NAS WebSocket into clipboard sync: inbound messages
-/// go to the clipboard monitor's receiver, and outbound sync uses the stored
-/// master key. Without a master key (no password-based login in this process)
-/// only presence / FlowSync offers work; clipboard E2EE sync stays off.
-pub(crate) async fn attach_clipboard_sync(
-    app: &tauri::AppHandle,
-    ws_tx: tokio::sync::mpsc::Sender<yibovibe_core::ws::WsMessage>,
-    ws_rx: tokio::sync::mpsc::Receiver<yibovibe_core::ws::WsMessage>,
-) {
-    let state = app.state::<AppState>();
-    let (clipboard_tx, clipboard_rx) = tokio::sync::mpsc::channel(100);
-    let broker = spawn_ws_broker(ws_rx, clipboard_tx, ws_tx.downgrade(), app.clone());
-    if let Some(old) = state.sync_broker.lock().await.replace(broker) {
-        old.abort();
-    }
-    state.clipboard_monitor.start_receiving(clipboard_rx);
-
-    let master_key = state.runtime_master_key.lock().await.clone();
-    let server_url = state.runtime_server_url.lock().await.clone();
-    let token = state.runtime_access_token.lock().await.clone();
-    match (master_key, server_url, token) {
-        (Some(master_key), Some(server_url), Some(token)) => {
-            let device_label = resolve_runtime_device_name(&state).await;
-            yibovibe_core::clipboard::set_sync_context(Some(
-                yibovibe_core::clipboard::SyncContext {
-                    server_url,
-                    token,
-                    master_key,
-                    ws_tx,
-                    device_label,
-                },
-            ));
-        }
-        _ => {
-            warn!("[SyncChannel] No master key in this session; clipboard sync not attached.");
-            yibovibe_core::clipboard::set_sync_context(None);
-        }
-    }
-}
-
-/// Stops clipboard sync for the current connection (logout). Local history
-/// capture keeps running.
-pub(crate) async fn detach_clipboard_sync(state: &tauri::State<'_, AppState>) {
-    yibovibe_core::clipboard::set_sync_context(None);
-    if let Some(broker) = state.sync_broker.lock().await.take() {
-        broker.abort();
-    }
-    *state.runtime_master_key.lock().await = None;
-}
-
-pub(crate) fn spawn_sync_channel_guard(app_handle: tauri::AppHandle) {
+fn spawn_sync_channel_guard(app_handle: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
-        let mut ticker = time::interval(Duration::from_secs(30));
         loop {
-            ticker.tick().await;
-            let state = app_handle.state::<AppState>();
-            if state.runtime_access_token.lock().await.is_none() {
-                continue;
-            }
+            time::sleep(Duration::from_secs(30)).await;
             if let Err(err) = reconnect_sync_channel(&app_handle).await {
                 warn!("[SyncChannel] Reconnect failed: {}", err);
             }
         }
     });
-}
-
-/// Drains inbound NAS WebSocket messages, forwards them to the clipboard /
-/// FlowSync channel, and clears the connection state when the stream ends.
-fn spawn_ws_broker(
-    ws_rx: tokio::sync::mpsc::Receiver<yibovibe_core::ws::WsMessage>,
-    clipboard_tx: tokio::sync::mpsc::Sender<yibovibe_core::ws::WsMessage>,
-    own_ws_tx: tokio::sync::mpsc::WeakSender<yibovibe_core::ws::WsMessage>,
-    app_handle: tauri::AppHandle,
-) -> tauri::async_runtime::JoinHandle<()> {
-    tauri::async_runtime::spawn(async move {
-        let mut rx = ws_rx;
-        while let Some(msg) = rx.recv().await {
-            let _ = clipboard_tx.send(msg).await;
-        }
-
-        // Only tear down state that still belongs to this connection; a newer
-        // login may already have replaced it.
-        let state = app_handle.state::<AppState>();
-        let mut ws_tx = state.ws_tx.lock().await;
-        let is_current = match (ws_tx.as_ref(), own_ws_tx.upgrade()) {
-            (Some(current), Some(own)) => current.same_channel(&own),
-            _ => false,
-        };
-        if is_current {
-            *ws_tx = None;
-            *state.is_connected.lock().await = false;
-            yibovibe_core::clipboard::set_sync_context(None);
-        }
-        info!("[WS Broker] WS receive stream ended, broker shutting down");
-    })
 }
 
 fn show_main_window(app: &tauri::AppHandle) {
@@ -499,18 +467,8 @@ pub fn run() {
                 .build(),
         )
         .manage(AppState {
-            is_connected: Mutex::new(false),
-            ws_tx: Mutex::new(None),
-            runtime_server_url: Mutex::new(None),
-            runtime_username: Mutex::new(None),
-            runtime_device_name: Mutex::new(None),
-            runtime_remote_device_id: Mutex::new(None),
-            persistent_device_fingerprint: Mutex::new(None),
-            runtime_device_fingerprint: Mutex::new(None),
-            runtime_access_token: Mutex::new(None),
-            runtime_role: Mutex::new(None),
-            runtime_master_key: Mutex::new(None),
-            sync_broker: Mutex::new(None),
+            auth_change: Mutex::new(()),
+            nas: Mutex::new(None),
             clipboard_monitor,
         })
         .plugin(tauri_plugin_opener::init())
@@ -706,6 +664,7 @@ pub fn run() {
             cmd_credentials::delete_saved_credential,
             cmd_engineering::logout_engine,
             cmd_engineering::get_user_role,
+            cmd_engineering::get_nas_session,
             // ── Probe ──
             cmd_probe::get_probe_config,
             cmd_probe::save_probe_config,

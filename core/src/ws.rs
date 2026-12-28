@@ -65,8 +65,9 @@ impl WsClient {
         let (tx, mut rx) = mpsc::channel::<WsMessage>(100);
         let (in_tx, in_rx) = mpsc::channel::<WsMessage>(100);
 
-        // Core Read Task (Listens to NAS)
-        tokio::spawn(async move {
+        // Dropping the receiver (logout) or losing either half closes both halves.
+        let closed = in_tx.clone();
+        let read = async move {
             info!("WebSocket read daemon started.");
             while let Some(msg_result) = ws_read.next().await {
                 match msg_result {
@@ -75,14 +76,14 @@ impl WsClient {
                             info!("Received WS Broadcast -> Type: {}", parsed.r#type);
                             let _ = in_tx.send(parsed).await;
                         } else {
-                            error!("Failed to parse incoming WS Message: {}", text);
+                            error!("Failed to parse incoming WS message");
                         }
                     }
                     Ok(TungsteniteMessage::Ping(_)) => {
                         // tokio-tungstenite automatically handles sending PONGs for PINGs.
                     }
-                    Ok(TungsteniteMessage::Close(c)) => {
-                        info!("WebSocket closed by server. Reason: {:?}", c);
+                    Ok(TungsteniteMessage::Close(_)) => {
+                        info!("WebSocket closed by server.");
                         break;
                     }
                     Err(e) => {
@@ -93,10 +94,9 @@ impl WsClient {
                 }
             }
             info!("WebSocket read daemon terminated.");
-        });
+        };
 
-        // Core Write Task (Sends from Local App -> NAS)
-        tokio::spawn(async move {
+        let write = async move {
             info!("WebSocket write daemon started.");
             while let Some(msg) = rx.recv().await {
                 if let Ok(json_str) = serde_json::to_string(&msg)
@@ -109,6 +109,13 @@ impl WsClient {
                 }
             }
             info!("WebSocket write daemon terminated.");
+        };
+        tokio::spawn(async move {
+            tokio::select! {
+                _ = closed.closed() => {},
+                _ = read => {},
+                _ = write => {},
+            }
         });
 
         Ok((Self { tx }, in_rx))

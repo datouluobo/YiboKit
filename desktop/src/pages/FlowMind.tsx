@@ -645,7 +645,7 @@ export default function FlowMind() {
                             </div>
 
                             <div style={{ padding: '18px 20px', overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                                <div style={{ display: 'grid', gridTemplateColumns: 'minmax(180px, 0.72fr) minmax(320px, 1.8fr)', gap: '16px', alignItems: 'start' }}>
+                                <div style={{ display: 'grid', gridTemplateColumns: 'minmax(150px, 0.72fr) minmax(0, 1.8fr)', gap: '16px', alignItems: 'start' }}>
                                     <div>
                                         <label style={{ display: 'block', fontSize: '12px', color: 'var(--color-text-muted)', marginBottom: '4px' }}>词库名称</label>
                                         <input className="modern-input" value={editingDict.name} readOnly={isReadOnly} onChange={e => setEditingDict({ ...editingDict, name: e.target.value })} />
@@ -767,7 +767,7 @@ export default function FlowMind() {
                                                         style={{ padding: '0 8px', height: '34px', width: '100%', fontSize: '12px', opacity: (!entry.trigger_key) ? 0.5 : 1 }}
                                                     />
                                                 </div>
-                                                <div style={{ flex: 1 }}>
+                                                <div style={{ flex: 1, minWidth: 0 }}>
                                                     <input
                                                         className="modern-input"
                                                         placeholder="输入替换上屏的内容"

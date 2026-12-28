@@ -13,7 +13,7 @@ export default function FlowInfo() {
     }, []);
 
     return (
-        <div style={{ width: '100%', paddingBottom: '40px' }}>
+        <div className="scrollable-page">
             <div style={{ marginBottom: '28px' }}>
                 <h1 style={{ fontSize: '22px', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '10px', margin: 0 }}>
                     <BookOpen size={22} color="var(--color-primary)" />

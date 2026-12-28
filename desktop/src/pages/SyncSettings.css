@@ -1,0 +1,58 @@
+.nas-page {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+    padding: 0 6px 16px 0;
+    font-size: 13px;
+    line-height: 1.5;
+    container-type: inline-size;
+}
+.nas-page :is(header, section) { margin-bottom: 14px; }
+.nas-page section { padding: 16px 18px; min-width: 0; border: 1px solid var(--color-glass-border); }
+.nas-page :is(h1, h2, label), .nas-row, .nas-options {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+}
+.nas-page h1 { font-size: 22px; }
+.nas-page h2 { font-size: 15px; }
+.nas-page svg { color: var(--color-primary); }
+.nas-page p { margin: 4px 0 0; font-size: 12px; color: var(--color-text-muted); }
+.nas-page fieldset { padding: 0; border: none; margin: 0; min-width: 0; }
+.nas-grid, .nas-fields {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 14px;
+}
+.nas-fields { row-gap: 10px; padding-top: 12px; }
+.nas-fields label { display: grid; min-width: 0; gap: 4px; font-size: 12px; }
+.nas-page .modern-input { min-width: 0; font-size: 13px; padding: 8px 10px; }
+.nas-page select.modern-input { width: auto; max-width: 100%; }
+.nas-page .nas-row, .nas-options { flex-wrap: wrap; gap: 8px 14px; }
+.nas-row { justify-content: space-between; }
+.nas-options, .nas-page section > label, .nas-page .nas-row + .nas-row { margin-top: 12px; }
+.nas-page input[type=checkbox] { accent-color: var(--color-primary); width: 15px; height: 15px; flex-shrink: 0; }
+.nas-page button { font-size: 13px; padding: 8px 14px; }
+.nas-page button.btn-ghost { border-color: var(--color-border); color: var(--color-text-main); }
+.nas-page :is(button, input, select):disabled { opacity: .55; cursor: not-allowed; }
+.nas-status { padding: 3px 10px; border-radius: 20px; background: var(--color-surface-elevated); font-size: 12px; }
+.nas-status[data-online=true] { color: var(--color-primary); background: var(--color-primary-glow); }
+.nas-page :is([role=alert], .nas-warning) { color: var(--color-danger, #e56854); }
+.nas-debug { grid-column: 1 / -1; }
+.nas-feedback {
+    position: sticky;
+    bottom: 0;
+    padding: 12px 16px;
+    border: 1px solid var(--color-border);
+    background: var(--color-surface-elevated);
+    border-radius: var(--radius-md);
+}
+@container (max-width: 660px) {
+    .nas-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@container (max-width: 480px) {
+    .nas-fields { grid-template-columns: minmax(0, 1fr); }
+    .nas-page section { padding: 12px; }
+}

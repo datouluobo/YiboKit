@@ -248,6 +248,13 @@ select.custom-select {
   color: var(--color-text-main);
 }
 
+.scrollable-page {
+  width: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: 24px;
+}
+
 /* Custom Scrollbar */
 ::-webkit-scrollbar {
   width: 8px;

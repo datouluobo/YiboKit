@@ -3,8 +3,9 @@ import { HashRouter as Router, Routes, Route, Navigate } from "react-router-dom"
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
-import Login from "./pages/Login";
-import Layout from "./components/Layout";
+import Layout, { AdminOnly } from "./components/Layout";
+
+const SyncSettings = lazy(() => import("./pages/SyncSettings"));
 
 const FlowMind = lazy(() => import("./pages/FlowMind"));
 const FlowSync = lazy(() => import("./pages/FlowSync"));
@@ -133,7 +134,7 @@ function App() {
 
         <div className="main-content" style={{ display: 'flex' }}>
           <Routes>
-            <Route path="/" element={<Login />} />
+            <Route path="/" element={<Navigate to="/app/flowmind" replace />} />
             <Route path="/hint" element={<Suspense fallback={<PageFallback />}><HintWindow /></Suspense>} />
             <Route path="/app" element={<Layout />}>
               <Route index element={<Navigate to="/app/flowmind" replace />} />
@@ -144,10 +145,11 @@ function App() {
               <Route path="flowprobe-sources" element={<Navigate to="/app/flowprobe" replace />} />
               <Route path="flowprobe-relay" element={<Navigate to="/app/flowprobe?tab=relay" replace />} />
               <Route path="flowrules" element={<Suspense fallback={<PageFallback />}><FlowRules /></Suspense>} />
+              <Route path="sync-settings" element={<Suspense fallback={<PageFallback />}><SyncSettings /></Suspense>} />
               <Route path="settings" element={<Suspense fallback={<PageFallback />}><Settings /></Suspense>} />
               <Route path="flowinfo" element={<Suspense fallback={<PageFallback />}><FlowInfo /></Suspense>} />
               <Route path="flowkeys" element={<Suspense fallback={<PageFallback />}><FlowKeys /></Suspense>} />
-              <Route path="admin" element={<Suspense fallback={<PageFallback />}><Admin /></Suspense>} />
+              <Route path="admin" element={<Suspense fallback={<PageFallback />}><AdminOnly><Admin /></AdminOnly></Suspense>} />
             </Route>
           </Routes>
         </div>

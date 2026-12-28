@@ -395,7 +395,13 @@ impl ClipboardMonitor {
             );
             return;
         }
-        let sync_ctx = sync_context();
+        // A pending clipboard read can outlive a logout or account change.
+        // Keep recording locally, but only send on the original live connection.
+        let original = sync_context().map(|ctx| ctx.ws_tx.downgrade());
+        let current_sync = || {
+            let tx = original.as_ref()?.upgrade()?;
+            sync_context().filter(|ctx| !tx.is_closed() && tx.same_channel(&ctx.ws_tx))
+        };
 
         // One clipboard read at a time: overlapping notifications must not open
         // the Win32 clipboard concurrently from several worker threads.
@@ -437,7 +443,7 @@ impl ClipboardMonitor {
                 }
                 if config.is_sync_enabled
                     && config.auto_sync_text
-                    && let Some(ctx) = sync_ctx.as_ref()
+                    && let Some(ctx) = current_sync()
                 {
                     Self::secure_dispatch(
                         &text,
@@ -496,7 +502,7 @@ impl ClipboardMonitor {
                                             .flatten()
                                     })
                                 };
-                                if let (Some(record), Some(ctx)) = (record, sync_ctx.as_ref()) {
+                                if let (Some(record), Some(ctx)) = (record, current_sync()) {
                                     Self::send_flow_entry_offer(
                                         &record,
                                         &ctx.ws_tx,
@@ -553,7 +559,7 @@ impl ClipboardMonitor {
                     let config = crate::config::GLOBAL_CONFIG.read().unwrap().clone();
                     if config.is_sync_enabled
                         && config.auto_sync_image
-                        && let Some(ctx) = sync_ctx.as_ref()
+                        && let Some(ctx) = current_sync()
                     {
                         Self::secure_dispatch_image(
                             image,
@@ -899,19 +905,20 @@ impl ClipboardMonitor {
     }
 
     /// Handles inbound NAS WebSocket messages for one connection; ends when the
-    /// channel closes (the broker drops its sender when the socket ends).
-    pub fn start_receiving(&self, mut rx: mpsc::Receiver<WsMessage>) {
+    /// channel closes. Never read another login’s context for queued messages.
+    pub fn receive(
+        &self,
+        mut rx: mpsc::Receiver<WsMessage>,
+        ctx: SyncContext,
+    ) -> impl std::future::Future<Output = ()> + Send + 'static {
         let last_text_ref = Arc::clone(&self.last_text);
         let last_image_hash_ref = Arc::clone(&self.last_image_hash);
         let ui_tx = self.ui_tx.clone();
         let client = self.http_client.clone();
 
-        tokio::spawn(async move {
+        async move {
             info!("Clipboard receiving daemon started.");
             while let Some(msg) = rx.recv().await {
-                let Some(ctx) = sync_context() else {
-                    continue;
-                };
                 let mk = Arc::clone(&ctx.master_key);
                 let srv_url = ctx.server_url.clone();
                 let tok = ctx.token.clone();
@@ -1658,6 +1665,6 @@ impl ClipboardMonitor {
                     }
                 }
             }
-        });
+        }
     }
 }

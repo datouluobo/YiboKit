@@ -117,7 +117,7 @@ export default function FlowKeys() {
         return () => observer.disconnect();
     }, []);
 
-    const stacked = pageWidth < 1700;
+    const stacked = pageWidth < 1500;
     const compactSelection = pageWidth < 1120;
 
     useEffect(() => {

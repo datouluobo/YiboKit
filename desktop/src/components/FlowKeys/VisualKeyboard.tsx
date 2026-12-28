@@ -77,15 +77,19 @@ const MIN_U = 16;
 const GAP = 4;
 const SECTION_GAP = 12;
 const ROW_GAP = 8;
-const PADDING = 12;
+const PADDING = 2 * (12 + 1); // Both sides of the keyboard frame, including its border.
+
+function rowUnitLimit(row: KeySection[], availableWidth: number) {
+    const units = row.reduce((sum, section) => sum + sectionWidthUnits(section), 0);
+    // A wide key spans its internal gaps too; only the final gap per section is absent.
+    const keyGaps = (units - row.length) * GAP;
+    const sectionGaps = Math.max(0, row.length - 1) * SECTION_GAP;
+    return (availableWidth - keyGaps - sectionGaps) / Math.max(1, units);
+}
 
 function canRenderRows(width: number, rows: LayoutRows, minUnit: number) {
     const availableWidth = Math.max(240, width - PADDING);
-    return rows.every((sectionRow) => {
-        const rowUnits = sectionRow.reduce((sum, section) => sum + sectionWidthUnits(section), 0);
-        const rowGapPixels = SECTION_GAP * Math.max(0, sectionRow.length - 1);
-        return rowUnits * minUnit + rowGapPixels <= availableWidth;
-    });
+    return rows.every((row) => rowUnitLimit(row, availableWidth) >= minUnit);
 }
 
 function buildSectionRows(layoutId: string, sections: KeySection[], width: number): LayoutRows {
@@ -231,17 +235,7 @@ export default function VisualKeyboard({
                             : containerWidth >= 760
                                 ? 34
                                 : 28;
-        const widestRowUnits = Math.max(
-            ...sectionRows.map((sectionRow) =>
-                sectionRow.reduce((sum, section, index) => {
-                    return sum + sectionWidthUnits(section) + (index > 0 ? SECTION_GAP / maxU : 0);
-                }, 0)
-            ),
-            1
-        );
-
-        const sectionGapPixels = SECTION_GAP * Math.max(0, Math.max(...sectionRows.map((row) => row.length)) - 1);
-        const idealU = (availableWidth - sectionGapPixels) / widestRowUnits;
+        const idealU = Math.min(...sectionRows.map((row) => rowUnitLimit(row, availableWidth)));
         return Math.max(MIN_U, Math.min(maxU, idealU));
     }, [containerWidth, sectionRows]);
 
@@ -389,7 +383,7 @@ export default function VisualKeyboard({
                     width,
                     minWidth: width,
                     height: U * 1.1,
-                    padding: preview ? "5px 5px 6px" : "5px",
+                    padding: U < 30 ? "3px 1px" : preview ? "5px 5px 6px" : "5px",
                     borderRadius: Math.max(8, U * 0.18),
                     border: isConflict ? "1px solid rgba(248, 113, 113, 0.56)" : `1px solid ${palette.border}`,
                     background: palette.bg,
@@ -638,7 +632,7 @@ export default function VisualKeyboard({
                     border: "1px solid var(--color-border)",
                     background: "linear-gradient(180deg, rgba(255,255,255,0.03), rgba(255,255,255,0.01))",
                     boxShadow: "inset 0 1px 0 rgba(255,255,255,0.04)",
-                    overflow: "hidden",
+                    overflowX: "auto",
                 }}
             >
                 <div style={{ display: "flex", flexDirection: "column", gap: `${ROW_GAP}px` }}>

@@ -1,13 +1,44 @@
 //! Engineering commands — engine registration, connection, and auth
 
-use crate::AppState;
+use crate::{AppState, NasAuth, NasRuntime};
+use std::sync::Arc;
 use yibovibe_core::api::{ApiClient, LoginRequest, RegisterRequest};
-use yibovibe_core::ws::WsClient;
 
 #[derive(serde::Serialize)]
 pub struct ConnectResult {
     pub success: bool,
     pub role: String,
+}
+
+#[derive(serde::Serialize)]
+pub struct NasSession {
+    authenticated: bool,
+    connected: bool,
+    role: String,
+    username: String,
+    server_url: String,
+}
+
+fn snapshot(runtime: Option<&NasRuntime>) -> NasSession {
+    NasSession {
+        authenticated: runtime.is_some(),
+        connected: runtime.and_then(NasRuntime::sender).is_some(),
+        role: runtime.map_or_else(|| "user".into(), |s| s.auth.role.clone()),
+        username: runtime.map(|s| s.auth.username.clone()).unwrap_or_default(),
+        server_url: runtime
+            .map(|s| s.auth.server_url.clone())
+            .unwrap_or_default(),
+    }
+}
+
+#[tauri::command]
+pub async fn get_nas_session(state: tauri::State<'_, AppState>) -> Result<NasSession, String> {
+    Ok(snapshot(state.nas.lock().await.as_ref()))
+}
+
+#[tauri::command]
+pub async fn get_user_role(state: tauri::State<'_, AppState>) -> Result<String, String> {
+    Ok(get_nas_session(state).await?.role)
 }
 
 #[tauri::command]
@@ -17,40 +48,25 @@ pub async fn register_engine(
     password: String,
     password_hint: Option<String>,
 ) -> Result<bool, String> {
-    log::info!(
-        "Tauri Command Received: register_engine -> Server: {}, User: {}",
-        server_url,
-        username
-    );
-
     if server_url == "local" {
         return yibovibe_core::local_auth::register_local_user(&username, &password);
     }
-
-    let kdf_salt = yibovibe_core::crypto::generate_salt();
-    let client = ApiClient::new(server_url);
     let req = RegisterRequest {
         username,
         password,
-        kdf_salt,
+        kdf_salt: yibovibe_core::crypto::generate_salt(),
         password_hint: password_hint.unwrap_or_default(),
     };
-
-    let res = client
-        .register(req)
-        .await
-        .map_err(|e| format!("Registration API error: {}", e))?;
-
-    if res.code == 201 || res.code == 200 {
-        Ok(true)
-    } else {
-        Err(format!("Server returned: {}", res.msg))
+    let res = ApiClient::new(server_url).register(req).await?;
+    match res.code {
+        200 | 201 => Ok(true),
+        409 => Err("User already exists".into()),
+        400 => Err("Invalid request payload".into()),
+        _ => Err(format!("Registration failed ({})", res.code)),
     }
 }
 
-/// Log in. `password` may be omitted to use the password saved in the
-/// Windows Credential Manager. `remember`: Some(true) saves the password on
-/// success, Some(false) deletes any saved one, None leaves it untouched.
+/// An omitted or empty password uses the saved credential for this account only.
 #[tauri::command]
 pub async fn connect_engine(
     app: tauri::AppHandle,
@@ -61,32 +77,31 @@ pub async fn connect_engine(
     device_name: String,
     remember: Option<bool>,
 ) -> Result<ConnectResult, String> {
-    log::info!(
-        "Tauri Command: connect_engine -> Server: {}, User: {}",
-        server_url,
-        username
-    );
+    let _change = state.auth_change.lock().await;
     let password = crate::cmd_credentials::resolve_password(&server_url, &username, password)?;
-    let result = connect_with_password(app, &state, server_url.clone(), username.clone(), password.clone(), device_name).await;
-    if result.is_ok() {
-        match remember {
-            Some(true) => {
-                if let Err(e) = crate::cmd_credentials::save(&server_url, &username, &password) {
-                    log::warn!("{e}");
-                }
+    let result = connect_with_password(
+        app,
+        &state,
+        server_url.clone(),
+        username.clone(),
+        password.clone(),
+        device_name,
+    )
+    .await?;
+    match remember {
+        Some(true) => {
+            if crate::cmd_credentials::save(&server_url, &username, &password).is_err() {
+                log::warn!("Failed to save credential");
             }
-            Some(false) => {
-                let _ = crate::cmd_credentials::delete(&server_url, &username);
-            }
-            None => {}
         }
+        Some(false) => {
+            let _ = crate::cmd_credentials::delete(&server_url, &username);
+        }
+        None => {}
     }
-    result
+    Ok(result)
 }
 
-/// Make sure a server session exists for re-authenticated pages (Admin,
-/// FlowSync). Reuses the live session when connected; otherwise logs in again
-/// with the password saved in Credential Manager. The password never reaches JS.
 #[tauri::command]
 pub async fn reconnect_engine(
     app: tauri::AppHandle,
@@ -96,22 +111,20 @@ pub async fn reconnect_engine(
     device_name: String,
     force: Option<bool>,
 ) -> Result<ConnectResult, String> {
-    if !force.unwrap_or(false) {
-        let token = state.runtime_access_token.lock().await.clone();
-        let current_url = state.runtime_server_url.lock().await.clone();
-        let current_user = state.runtime_username.lock().await.clone();
-        if token.is_some()
-            && current_url.as_deref() == Some(server_url.as_str())
-            && current_user.as_deref() == Some(username.as_str())
-        {
-            let role = state
-                .runtime_role
-                .lock()
-                .await
-                .clone()
-                .unwrap_or_else(|| "user".to_string());
-            return Ok(ConnectResult { success: true, role });
+    let _change = state.auth_change.lock().await;
+    let current = snapshot(state.nas.lock().await.as_ref());
+    if !force.unwrap_or(false)
+        && current.authenticated
+        && current.server_url == server_url
+        && current.username == username
+    {
+        if !current.connected {
+            let _ = crate::reconnect_sync_channel(&app).await;
         }
+        return Ok(ConnectResult {
+            success: true,
+            role: current.role,
+        });
     }
     let password = crate::cmd_credentials::resolve_password(&server_url, &username, None)?;
     connect_with_password(app, &state, server_url, username, password, device_name).await
@@ -125,129 +138,148 @@ async fn connect_with_password(
     password: String,
     device_name: String,
 ) -> Result<ConnectResult, String> {
-
-    let config_fingerprint = {
-        let cfg = yibovibe_core::config::GLOBAL_CONFIG.read().unwrap();
-        cfg.device_fingerprint.clone()
-    };
-    let runtime_fingerprint = crate::resolve_runtime_device_fingerprint(&config_fingerprint);
-    let device_label = if device_name.trim().is_empty() {
+    if server_url == "local" {
+        // Legacy local mode is not a NAS login and must not retain a prior NAS role.
+        replace_session(state, None).await;
+        return Ok(ConnectResult {
+            success: true,
+            role: "user".into(),
+        });
+    }
+    let url = reqwest::Url::parse(&server_url).map_err(|_| "Invalid server URL")?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || username.trim().is_empty()
+    {
+        return Err("Invalid server URL or username".into());
+    }
+    let fingerprint = yibovibe_core::config::GLOBAL_CONFIG
+        .read()
+        .unwrap()
+        .device_fingerprint
+        .clone();
+    let device_name = if device_name.trim().is_empty() {
         crate::resolve_runtime_device_name(state).await
     } else {
         device_name.trim().to_string()
     };
-
     let mut client = ApiClient::new(server_url.clone());
-    let login_payload = LoginRequest {
-        username: username.clone(),
-        password: password.clone(),
-        device_name: device_label.clone(),
-        device_type: "windows".to_string(),
-        device_fingerprint: runtime_fingerprint,
+    let res = client
+        .login(LoginRequest {
+            username: username.clone(),
+            password: password.clone(),
+            device_name: device_name.clone(),
+            device_type: "windows".to_string(),
+            device_fingerprint: crate::resolve_runtime_device_fingerprint(&fingerprint),
+        })
+        .await?;
+    let token = client.access_token.ok_or("Invalid NAS login response")?;
+    let data = res.data.ok_or("Invalid NAS login response")?;
+    let salt = data["kdf_salt"]
+        .as_str()
+        .ok_or("Missing NAS key salt")?
+        .to_owned();
+    let role = if data["role"] == "admin" {
+        "admin"
+    } else {
+        "user"
+    }
+    .to_owned();
+    let device_id = data["device_id"]
+        .as_u64()
+        .and_then(|n| n.try_into().ok())
+        .unwrap_or_default();
+    let master_key = tokio::task::spawn_blocking(move || {
+        yibovibe_core::crypto::MasterKey::derive(&password, &salt)
+    })
+    .await
+    .map_err(|_| "NAS key initialization failed")?
+    .map_err(|_| "NAS key initialization failed")?;
+    let auth = NasAuth {
+        server_url,
+        username,
+        role: role.clone(),
+        token,
+        device_name,
+        device_id,
+        master_key: Arc::new(master_key),
     };
-
-    let api_err;
-    match client.login(login_payload).await {
-        Ok(res) if res.code == 200 && res.data.is_some() => {
-            let d = res.data.unwrap();
-            let access_token = d
-                .get("access_token")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            let resp_kdf_salt = d
-                .get("kdf_salt")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            let resp_device_id = d.get("device_id").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-
-            let resp_user_role = d
-                .get("role")
-                .and_then(|v| v.as_str())
-                .unwrap_or("user")
-                .to_string();
-
-            // E2EE master key for clipboard sync (same derivation as the other devices).
-            let mk_pwd = password.clone();
-            let mk_salt = resp_kdf_salt;
-            let master_key = tokio::task::spawn_blocking(move || {
-                yibovibe_core::crypto::MasterKey::derive(&mk_pwd, &mk_salt)
-            })
-            .await
-            .map_err(|e| e.to_string())?
-            .map_err(|e| format!("MasterKey derivation failed: {e}"))?;
-
-            let (ws_client, ws_rx) = WsClient::connect(&server_url, &access_token)
-                .await
-                .map_err(|e| format!("WebSocket connect failed: {e}"))?;
-
-            *state.is_connected.lock().await = true;
-            *state.ws_tx.lock().await = Some(ws_client.tx.clone());
-            *state.runtime_server_url.lock().await = Some(server_url);
-            *state.runtime_username.lock().await = Some(username);
-            *state.runtime_device_name.lock().await = Some(device_label);
-            *state.runtime_remote_device_id.lock().await = Some(resp_device_id);
-            *state.runtime_access_token.lock().await = Some(access_token);
-            *state.runtime_role.lock().await = Some(resp_user_role.clone());
-            *state.runtime_master_key.lock().await = Some(std::sync::Arc::new(master_key));
-
-            crate::attach_clipboard_sync(&app, ws_client.tx.clone(), ws_rx).await;
-
-            log::info!("Connection succeeded, role: {}", resp_user_role);
-            return Ok(ConnectResult {
-                success: true,
-                role: resp_user_role,
-            });
-        }
-        Ok(res) => {
-            if res.code == 403 {
-                return Err("账户登录失败: 密码错误".to_string());
-            }
-            api_err = format!("Login failed: code={} msg={}", res.code, res.msg);
-        }
-        Err(e) => {
-            api_err = format!("Network Error: {}", e);
-        }
+    replace_session(
+        state,
+        Some(NasRuntime {
+            auth: Arc::new(auth),
+            channel: None,
+        }),
+    )
+    .await;
+    // HTTP authentication remains valid when only the sync channel is unavailable.
+    if let Err(err) = crate::reconnect_sync_channel(&app).await {
+        log::warn!("[SyncChannel] {err}; will retry");
     }
+    Ok(ConnectResult {
+        success: true,
+        role,
+    })
+}
 
-    // Fallback to offline login
-    if server_url == "local" {
-        *state.is_connected.lock().await = true;
-        *state.runtime_server_url.lock().await = Some(server_url);
-        *state.runtime_username.lock().await = Some(username);
-        return Ok(ConnectResult {
-            success: true,
-            role: "user".to_string(),
-        });
+async fn replace_session(state: &AppState, next: Option<NasRuntime>) {
+    swap_nas(&mut *state.nas.lock().await, next);
+}
+
+// NAS lifecycle never selects, persists, or reloads the local user profile.
+fn swap_nas(nas: &mut Option<NasRuntime>, next: Option<NasRuntime>) {
+    if let Some(previous) = nas.as_mut() {
+        previous.disconnect();
     }
-
-    Err(api_err)
+    *nas = next;
 }
 
 #[tauri::command]
 pub async fn logout_engine(state: tauri::State<'_, AppState>) -> Result<bool, String> {
-    crate::detach_clipboard_sync(&state).await;
-    *state.is_connected.lock().await = false;
-    *state.ws_tx.lock().await = None;
-    *state.runtime_server_url.lock().await = None;
-    *state.runtime_username.lock().await = None;
-    *state.runtime_device_name.lock().await = None;
-    *state.runtime_remote_device_id.lock().await = None;
-    *state.runtime_access_token.lock().await = None;
-    *state.runtime_role.lock().await = None;
-
-    yibovibe_core::local_auth::clear_session();
+    let _change = state.auth_change.lock().await;
+    replace_session(&state, None).await;
     Ok(true)
 }
 
-#[tauri::command]
-pub async fn get_user_role(state: tauri::State<'_, AppState>) -> Result<String, String> {
-    let role = state
-        .runtime_role
-        .lock()
-        .await
-        .clone()
-        .unwrap_or_else(|| "user".to_string());
-    Ok(role)
+#[test]
+fn nas_snapshot_distinguishes_auth_from_transport() {
+    let logged_out = serde_json::to_value(snapshot(None)).unwrap();
+    assert_eq!(
+        logged_out,
+        serde_json::json!({
+            "authenticated":false, "connected":false, "role":"user", "username":"", "server_url":""
+        })
+    );
+    let key =
+        yibovibe_core::crypto::MasterKey::derive("fixture", "MDEyMzQ1Njc4OWFiY2RlZg").unwrap();
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    let task = tauri::async_runtime::spawn(std::future::pending());
+    let mut session = NasRuntime {
+        auth: Arc::new(NasAuth {
+            server_url: "https://nas.invalid".into(),
+            username: "test".into(),
+            role: "admin".into(),
+            token: "never-export".into(),
+            device_name: "fixture".into(),
+            device_id: 1,
+            master_key: Arc::new(key),
+        }),
+        channel: Some((tx, task)),
+    };
+    assert!(snapshot(Some(&session)).connected);
+    drop(rx);
+    assert_eq!(
+        serde_json::to_value(snapshot(Some(&session))).unwrap(),
+        serde_json::json!({
+            "authenticated":true, "connected":false, "role":"admin", "username":"test", "server_url":"https://nas.invalid"
+        })
+    );
+    session.disconnect();
+    assert!(!snapshot(Some(&session)).connected);
+    let mut nas = Some(session);
+    swap_nas(&mut nas, None);
+    assert_eq!(serde_json::to_value(snapshot(nas.as_ref())).unwrap(), logged_out);
 }

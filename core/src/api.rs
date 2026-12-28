@@ -159,17 +159,40 @@ pub struct ApiClient {
     pub access_token: Option<String>,
 }
 
-/// Flatten an error and its `source()` chain so the root cause
-/// (DNS, TLS, timeout, connection refused…) is visible to the user.
-fn error_chain(e: &dyn std::error::Error) -> String {
-    let mut out = e.to_string();
-    let mut src = e.source();
-    while let Some(s) = src {
-        out.push_str(" <- ");
-        out.push_str(&s.to_string());
-        src = s.source();
+// Authentication endpoints can return proxy HTML or private server diagnostics.
+// Never pass response bodies, URLs or request details through to the UI.
+fn decode_auth(
+    status: reqwest::StatusCode,
+    body: &str,
+) -> Result<GeneralResponse<serde_json::Value>, String> {
+    if !status.is_success()
+        && body
+            .to_ascii_lowercase()
+            .contains("plain http request was sent to https port")
+    {
+        return Err("Network Error: 该端口需要 https://".into());
     }
-    out
+    let result: GeneralResponse<serde_json::Value> = serde_json::from_str(body)
+        .map_err(|_| format!("Network Error: NAS 响应无效 (HTTP {})", status.as_u16()))?;
+    if !status.is_success() && result.code < 400 {
+        return Err(format!("Network Error: HTTP {}", status.as_u16()));
+    }
+    Ok(result)
+}
+
+#[test]
+fn nas_auth_errors_do_not_expose_proxy_pages() {
+    use reqwest::StatusCode;
+    let html = "<html>The plain HTTP request was sent to HTTPS port<br>nginx private</html>";
+    assert_eq!(
+        decode_auth(StatusCode::BAD_REQUEST, html).unwrap_err(),
+        "Network Error: 该端口需要 https://"
+    );
+    for status in [StatusCode::OK, StatusCode::BAD_GATEWAY] {
+        let err = decode_auth(status, "<html>nginx secret</html>").unwrap_err();
+        assert!(!err.contains("nginx") && !err.contains("secret") && !err.contains('<'));
+    }
+    assert!(decode_auth(StatusCode::UNAUTHORIZED, r#"{"code":200,"msg":"ok"}"#).is_err());
 }
 
 impl ApiClient {
@@ -209,21 +232,13 @@ impl ApiClient {
             .json(&pr)
             .send()
             .await
-            .map_err(|e| format!("Registration request failed: {}", e))?;
-
+            .map_err(|_| "Network Error: 无法连接 NAS")?;
         let status = res.status();
         let body = res
             .text()
             .await
-            .map_err(|e| format!("Failed to read body: {}", e))?;
-        let result: GeneralResponse<serde_json::Value> =
-            serde_json::from_str(&body).map_err(|e| {
-                format!(
-                    "Registration JSON decode error: {} | Status: {} | Raw: {}",
-                    e, status, body
-                )
-            })?;
-        Ok(result)
+            .map_err(|_| "Network Error: NAS 响应读取失败")?;
+        decode_auth(status, &body)
     }
 
     pub async fn login(
@@ -237,30 +252,26 @@ impl ApiClient {
             .json(&pr)
             .send()
             .await
-            .map_err(|e| format!("Login failed (URL: {}): {}", url, error_chain(&e)))?;
-
+            .map_err(|_| "Network Error: 无法连接 NAS")?;
         let status = res.status();
         let body = res
             .text()
             .await
-            .map_err(|e| format!("Login body read failed (URL: {}): {}", url, e))?;
-
-        let result: GeneralResponse<serde_json::Value> =
-            serde_json::from_str(&body).map_err(|e| {
-                format!(
-                    "Login JSON decode error (URL: {}): {} | Status: {} | Raw: {}",
-                    url, e, status, body
-                )
-            })?;
-
-        if result.code == 200 {
-            if let Some(ref data) = result.data {
-                if let Some(token) = data.get("access_token").and_then(|v| v.as_str()) {
-                    self.access_token = Some(token.to_string());
-                }
-            }
+            .map_err(|_| "Network Error: NAS 响应读取失败")?;
+        let result = decode_auth(status, &body)?;
+        match result.code {
+            200 => {}
+            401 => return Err("Invalid credentials".into()),
+            403 => return Err("账户已禁用或无权登录".into()),
+            code => return Err(format!("Login failed ({code})")),
         }
-
+        let token = result
+            .data
+            .as_ref()
+            .and_then(|data| data["access_token"].as_str())
+            .filter(|token| !token.trim().is_empty())
+            .ok_or("Invalid NAS login response")?;
+        self.access_token = Some(token.to_owned());
         Ok(result)
     }
 

@@ -1,6 +1,6 @@
 //! Admin commands — user/device management
 
-use crate::AppState;
+use crate::{require_runtime_server_auth as require_auth, AppState};
 use yibovibe_core::api::ApiClient;
 
 #[tauri::command]
@@ -92,21 +92,4 @@ pub async fn admin_update_flowsync_staging_policy(
     let (server_url, token) = require_auth(&state).await?;
     let client = ApiClient::new(server_url);
     client.update_flowsync_staging_policy(&token, &policy).await
-}
-
-// Shared helper: extract auth from AppState
-async fn require_auth(state: &tauri::State<'_, AppState>) -> Result<(String, String), String> {
-    let token = state
-        .runtime_access_token
-        .lock()
-        .await
-        .clone()
-        .ok_or("Not authenticated".to_string())?;
-    let server_url = state
-        .runtime_server_url
-        .lock()
-        .await
-        .clone()
-        .ok_or("Not connected to server".to_string())?;
-    Ok((server_url, token))
 }

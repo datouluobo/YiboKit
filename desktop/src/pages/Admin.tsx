@@ -406,7 +406,7 @@ export default function Admin() {
   };
 
   return (
-    <div className="page-container">
+    <div className="page-container scrollable-page">
       {/* Page Header */}
       <div style={{ marginBottom: "24px" }}>
         <h1
